@@ -663,7 +663,8 @@ pub fn describe(request: &Request) -> Description {
         }
         Kind::ServicesUse => format!("Use what these plugins offer: {}", list()),
         Kind::HostsShow => {
-            "Show a session of one of your Rex servers in the window you work in, when you              choose it in the plugin"
+            "Show a session of one of your Rex servers in the window you work in, or connect \
+             to one again, when you choose it in the plugin"
                 .to_owned()
         }
     };

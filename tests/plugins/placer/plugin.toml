@@ -1,0 +1,37 @@
+# A plugin for the end-to-end tests: it writes a setting of its own into the
+# configuration, moves its panel from one side to another, and writes down how the hosts
+# stand, with why one is not connected. It can ask for a server to be connected to again.
+schema = 1
+id = "test.placer"
+name = "Placer"
+version = "1.0.0"
+description = "Moves its panel, sets its setting and follows the hosts."
+api = "1"
+main = "host.js"
+repository = "https://example.invalid/lume/test-placer"
+activation = ["onStartup", "onCommand:place", "onCommand:connect"]
+
+[permissions]
+"workspace.read" = true
+"layout.write" = true
+"hosts.show" = true
+
+[[contributes.commands]]
+id = "place"
+title = "Place the panel"
+
+[[contributes.commands]]
+id = "connect"
+title = "Connect to a server again"
+
+[[contributes.panels]]
+id = "side"
+title = "Side"
+kind = "list"
+area = "left"
+
+[[contributes.settings]]
+key = "side"
+type = "string"
+default = "left"
+label = "Side"

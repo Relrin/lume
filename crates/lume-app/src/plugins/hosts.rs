@@ -3,14 +3,15 @@
 //!
 //! This machine comes first, then the Rex servers the user added, then the machines
 //! sessions reached over SSH or into WSL. A plugin with `hosts.show` may put a server's
-//! session on show, as choosing it in the title bar does, while a window of Lume has
-//! the keyboard.
+//! session on show, as choosing it in the title bar does, and connect again to one that
+//! is not connected, while a window of Lume has the keyboard.
 
 use std::sync::{Arc, PoisonError};
 
 use lume_plugin::permissions::Kind;
 use lume_plugin_api::types::{
-    FocusedPane, HostEntry, HostKind, HostSession, HostState, HostsShow, MachineKind, Topic,
+    FocusedPane, HostEntry, HostKind, HostSession, HostState, HostsConnect, HostsShow, MachineKind,
+    Topic,
 };
 use lume_plugin_api::{ApiError, ErrorCode};
 use lume_plugin_runtime::Plugin;
@@ -20,6 +21,8 @@ use serde_json::json;
 
 use super::calls::{from_command, workspaces_of_panes};
 use super::{Plugins, allows, api_error};
+use crate::services::Services;
+use lume_layout::WindowId;
 
 /// What this machine is called among the hosts.
 const LOCAL_ID: &str = "local";
@@ -34,6 +37,7 @@ impl Plugins {
             kind: HostKind::Local,
             state: HostState::Connected,
             latency_ms: None,
+            reason: None,
             sessions: None,
         }];
         let Some(services) = self.services() else {
@@ -60,6 +64,7 @@ impl Plugins {
                     kind,
                     state: HostState::Connected,
                     latency_ms: None,
+                    reason: None,
                     sessions: None,
                 })
             })
@@ -76,16 +81,10 @@ impl Plugins {
         let services = self
             .services()
             .ok_or_else(|| api_error(ErrorCode::Failed, "the application is closing"))?;
-        let window = services
-            .panes
-            .focused_window()
-            .filter(|window| services.shell.window_focused(*window))
-            .ok_or_else(|| {
-                api_error(
-                    ErrorCode::Denied,
-                    "a session is put on show only while a window of Lume has the keyboard",
-                )
-            })?;
+        let window = working_window(
+            &services,
+            "a session is put on show only while a window of Lume has the keyboard",
+        )?;
         let known = self
             .hosts_list()
             .into_iter()
@@ -112,6 +111,48 @@ impl Plugins {
             }
         };
         done.map_err(from_command)
+    }
+
+    /// Begins a connection to a Rex server that has none, for a plugin, as the user
+    /// would by retrying it. It is not waited for: how the server stands is told as it
+    /// changes. A connection that would not be encrypted is the user's alone to agree to.
+    pub(super) fn connect_host(&self, local: &str, asked: &HostsConnect) -> Result<(), ApiError> {
+        let services = self
+            .services()
+            .ok_or_else(|| api_error(ErrorCode::Failed, "the application is closing"))?;
+        let servers = services.rex.view();
+        let server = servers["hosts"]
+            .as_array()
+            .and_then(|listed| {
+                listed.iter().find(|server| {
+                    server["id"].as_str() == Some(asked.host.as_str())
+                        && server_entry(server).is_some()
+                })
+            })
+            .ok_or_else(|| {
+                api_error(
+                    ErrorCode::NotFound,
+                    format!("there is no Rex server `{}`", asked.host),
+                )
+            })?;
+        let window = working_window(
+            &services,
+            "a server is connected to only while a window of Lume has the keyboard",
+        )?;
+        if server["state"]["code"].as_str() == Some(UNENCRYPTED) {
+            return Err(api_error(
+                ErrorCode::Denied,
+                "the connection would not be encrypted: only the user agrees to that, in the title bar",
+            ));
+        }
+        tracing::info!(plugin = local, host = %asked.host, "a plugin connects to a server again");
+        let rex = Arc::clone(&services.rex);
+        let host = asked.host.clone();
+        self.state.runtime().spawn(async move {
+            // What goes wrong is the server's state, which the plugin is told of.
+            let _ = rex.connect(&host, false, Some(window)).await;
+        });
+        Ok(())
     }
 
     /// The pane that has the keyboard in the window the user works in, as a plugin is
@@ -229,6 +270,49 @@ fn changed(told: &std::sync::Mutex<Option<Value>>, now: &Value) -> bool {
     true
 }
 
+/// The failure of a connection that would not be encrypted, which the user agrees to.
+const UNENCRYPTED: &str = "confirmation_required";
+
+/// The window the user works in, for what a plugin does in their place: none while no
+/// window of Lume has the keyboard, which is refused with `refusal`.
+fn working_window(services: &Services, refusal: &str) -> Result<WindowId, ApiError> {
+    services
+        .panes
+        .focused_window()
+        .filter(|window| services.shell.window_focused(*window))
+        .ok_or_else(|| api_error(ErrorCode::Denied, refusal))
+}
+
+/// Why a server is not connected, as a sentence: none while it is, or is being, and
+/// where nothing asked for it to be.
+fn reason_of(state: &Value) -> Option<String> {
+    let error = state["error"].as_str().unwrap_or_default().trim();
+    let ended = |text: &str| {
+        if text.is_empty() || text.ends_with(['.', '!', '?']) {
+            text.to_owned()
+        } else {
+            format!("{text}.")
+        }
+    };
+    match state["kind"].as_str()? {
+        "waiting" => Some(
+            format!(
+                "The connection was lost and is being made again. {}",
+                ended(error)
+            )
+            .trim_end()
+            .to_owned(),
+        ),
+        "failed" if state["code"].as_str() == Some(UNENCRYPTED) => Some(
+            "The connection would not be encrypted. Connect from the title bar to agree to that."
+                .to_owned(),
+        ),
+        "failed" if error.is_empty() => Some("The server could not be reached.".to_owned()),
+        "failed" => Some(ended(error)),
+        _ => None,
+    }
+}
+
 /// A Rex server as the pages are told of it, as a host.
 fn server_entry(server: &Value) -> Option<HostEntry> {
     let id = server["id"].as_str()?;
@@ -269,6 +353,7 @@ fn server_entry(server: &Value) -> Option<HostEntry> {
         latency_ms: server["latency_ms"]
             .as_u64()
             .map(|ms| u32::try_from(ms).unwrap_or(u32::MAX)),
+        reason: reason_of(&server["state"]),
         sessions: Some(sessions),
     })
 }
@@ -307,6 +392,33 @@ mod tests {
         assert!(server_entry(&unusable).is_none());
         let absent = json!({ "id": "rex:local", "label": "local", "state": { "kind": "absent" } });
         assert!(server_entry(&absent).is_none());
+    }
+
+    #[test]
+    fn a_server_that_is_not_connected_says_why() {
+        let lost = json!({ "kind": "waiting", "error": "the server closed the connection" });
+        assert_eq!(
+            reason_of(&lost).as_deref(),
+            Some(
+                "The connection was lost and is being made again. the server closed the connection."
+            )
+        );
+        let failed =
+            json!({ "kind": "failed", "code": "unreachable", "error": "No route to host." });
+        assert_eq!(reason_of(&failed).as_deref(), Some("No route to host."));
+        let plain = json!({ "kind": "failed", "code": "confirmation_required", "error": "x" });
+        assert!(
+            reason_of(&plain)
+                .unwrap()
+                .starts_with("The connection would not be encrypted.")
+        );
+        assert_eq!(reason_of(&json!({ "kind": "connected" })), None);
+        assert_eq!(reason_of(&json!({ "kind": "idle" })), None);
+        let server = json!({ "id": "rex:devbox:7300", "label": "devbox-01", "state": failed });
+        assert_eq!(
+            server_entry(&server).unwrap().reason.as_deref(),
+            Some("No route to host.")
+        );
     }
 
     #[test]

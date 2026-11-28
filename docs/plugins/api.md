@@ -155,6 +155,22 @@ Needs the `hosts.show` permission.
 
 Gives `void`.
 
+### `lume.hosts.connect(host)`
+
+Connects again to a Rex server that is not connected, as retrying it in the title
+ bar does. It answers once the connection is begun: how the server then stands
+ comes with `hosts.onChange`. Refused while no window of Lume has the keyboard,
+ and for a server whose connection would not be encrypted, which only the user
+ agrees to.
+
+Needs the `hosts.show` permission.
+
+| Argument | Type | |
+|---|---|---|
+| `host` | `string` | The Rex server, by its id from `hosts.list`. |
+
+Gives `void`.
+
 ## lume.kv
 
 ### `lume.kv.get(key)`
@@ -1012,6 +1028,7 @@ session reached over SSH or into WSL.
 | `kind` | `HostKind` |  |
 | `label` | `string` | What to call it. |
 | `latencyMs` | `number` | optional. How long a message to it and back last took, in milliseconds, where it is measured. |
+| `reason` | `string` | optional. Why a Rex server is not connected, as a sentence to show; left out while it is, and where nothing has asked for it to be. |
 | `sessions` | `HostSession[]` | optional. The sessions a Rex server keeps, as it last said; left out for other hosts. |
 | `state` | `HostState` |  |
 
@@ -1036,6 +1053,12 @@ A session a server keeps.
 Whether a host can be reached.
 
 `"connected" \| "connecting" \| "waiting" \| "failed" \| "idle"`
+
+### `HostsConnect`
+
+| Field | Type | |
+|---|---|---|
+| `host` | `string` | The Rex server, by its id from `hosts.list`. |
 
 ### `HostsShow`
 

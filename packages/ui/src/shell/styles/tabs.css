@@ -22,6 +22,9 @@
     scrollbar-width: none;
     /* A tab that is brought into sight stops clear of the fade at the row's end. */
     scroll-padding-inline: 32px;
+    /* How far the glow of the tab on show is let reach past a row that scrolls. */
+    --tab-glow-x: 16px;
+    --tab-glow-y: 24px;
   }
 
   /* A row whose tabs all fit cuts nothing off: the mark's glow reaches past the row. */
@@ -34,16 +37,35 @@
    * hides tabs: the page sets how wide each fade is, nothing or the whole of it.
    */
   .tab-strip > .tab-list[data-over="true"] {
+    /*
+     * A list that scrolls cuts what it draws at its own edge, so it is made larger than
+     * its row by as much as the mark's glow reaches, and lets the pointer through to
+     * what it then lies over. The tabs stay where they were.
+     */
+    padding: var(--tab-glow-y) var(--tab-glow-x);
+    margin: calc(-1 * var(--tab-glow-y)) calc(-1 * var(--tab-glow-x));
+    pointer-events: none;
+    /*
+     * The fade begins where the row itself does, not in the room made for the glow: an
+     * end that hides tabs is clear for that room's width, then fades. An end that hides
+     * none is not faded at all, so the glow there is whole.
+     */
+    /* The room beyond the row's own 6px, as a part of the fade's 28px. */
+    --tab-fade-room: 0.36;
     mask-image: linear-gradient(
       to right,
-      transparent 0,
-      black var(--tab-fade-start),
-      black calc(100% - var(--tab-fade-end)),
-      transparent 100%
+      transparent calc(var(--tab-fade-start) * var(--tab-fade-room)),
+      black calc(var(--tab-fade-start) * (1 + var(--tab-fade-room))),
+      black calc(100% - var(--tab-fade-end) * (1 + var(--tab-fade-room))),
+      transparent calc(100% - var(--tab-fade-end) * var(--tab-fade-room))
     );
     transition:
       --tab-fade-start var(--lume-motion-duration-fast) var(--lume-motion-easing-standard),
       --tab-fade-end var(--lume-motion-duration-fast) var(--lume-motion-easing-standard);
+  }
+
+  .tab-strip > .tab-list[data-over="true"] > :not(.tab-mark) {
+    pointer-events: auto;
   }
 
   /* Every tab as a list, under a button at the row's end while the row holds more than fits. */

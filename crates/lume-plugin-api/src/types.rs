@@ -1001,9 +1001,20 @@ pub struct HostEntry {
     /// measured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latency_ms: Option<u32>,
+    /// Why a Rex server is not connected, as a sentence to show; left out while it is,
+    /// and where nothing has asked for it to be.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     /// The sessions a Rex server keeps, as it last said; left out for other hosts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sessions: Option<Vec<HostSession>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HostsConnect {
+    /// The Rex server, by its id from `hosts.list`.
+    pub host: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, JsonSchema)]

@@ -313,6 +313,11 @@ export interface HostEntry {
    */
   latencyMs?: number;
   /**
+   * Why a Rex server is not connected, as a sentence to show; left out while it is,
+   * and where nothing has asked for it to be.
+   */
+  reason?: string;
+  /**
    * The sessions a Rex server keeps, as it last said; left out for other hosts.
    */
   sessions?: HostSession[];
@@ -379,6 +384,13 @@ export type HostState =
    * Nothing is connected to it, and nothing has asked to be.
    */
   | "idle";
+
+export interface HostsConnect {
+  /**
+   * The Rex server, by its id from `hosts.list`.
+   */
+  host: string;
+}
 
 export interface HostsShow {
   /**
@@ -1598,6 +1610,16 @@ export interface LumeCalls {
      * Needs the `hosts.show` permission.
      */
     show(host: string, session?: string): Promise<void>;
+    /**
+     * Connects again to a Rex server that is not connected, as retrying it in the title
+     *  bar does. It answers once the connection is begun: how the server then stands
+     *  comes with `hosts.onChange`. Refused while no window of Lume has the keyboard,
+     *  and for a server whose connection would not be encrypted, which only the user
+     *  agrees to.
+     *
+     * Needs the `hosts.show` permission.
+     */
+    connect(host: string): Promise<void>;
   };
   readonly kv: {
     /**

@@ -35,8 +35,8 @@ use types::{
     UiToast, ViewInstance, ViewsInstances, ViewsPost, WorkspaceInfo,
 };
 use types::{
-    FocusedPane, HostEntry, HostsShow, PaneWorkspace, ServicesNotify, ServicesSubscribe,
-    WorkspaceListed,
+    FocusedPane, HostEntry, HostsConnect, HostsShow, PaneWorkspace, ServicesNotify,
+    ServicesSubscribe, WorkspaceListed,
 };
 use types::{OpenedView, StreamGrant, StreamRevoke, UiOpenView};
 
@@ -326,6 +326,12 @@ api! {
     /// in the title bar does: one of its sessions, or a new one. Refused while no
     /// window of Lume has the keyboard.
     HostsShow = "hosts.show"(host, session): HostsShow => (), needs "hosts.show";
+    /// Connects again to a Rex server that is not connected, as retrying it in the title
+    /// bar does. It answers once the connection is begun: how the server then stands
+    /// comes with `hosts.onChange`. Refused while no window of Lume has the keyboard,
+    /// and for a server whose connection would not be encrypted, which only the user
+    /// agrees to.
+    HostsConnect = "hosts.connect"(host): HostsConnect => (), needs "hosts.show";
     /// Changes the layout: opens, moves, splits or closes tabs and panes, as a layout
     /// intent says. What only the application may do is refused.
     LayoutApply = "layout.apply"(intent): LayoutApply => Value, needs "layout.write";

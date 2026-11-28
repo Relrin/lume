@@ -20,23 +20,23 @@ that is not covered fails with the code `denied`.
 
 ## The kinds
 
-| Permission              | Scope         | What it allows                                                                                                 |
-| ----------------------- | ------------- | -------------------------------------------------------------------------------------------------------------- |
-| `fs.read`               | path patterns | Reading, listing, looking at and watching files and folders.                                                   |
-| `fs.write`              | path patterns | Creating, changing and deleting files.                                                                         |
-| `process.run`           | program names | Running those programs, with any arguments.                                                                    |
-| `process.run-elsewhere` | program names | Running those programs where a session is, on machines the user allows.                                        |
-| `net`                   | servers       | Connecting to those servers over HTTP and HTTPS.                                                               |
-| `panes.read`            | none          | Reading what the terminals show, their scrollback, and what their programs use of the machine.                 |
-| `panes.write`           | none          | Typing into the terminals.                                                                                     |
-| `sessions.spawn`        | none          | Starting new terminals: from the user's profiles, or running a program that `process.run` covers.              |
-| `workspace.read`        | none          | Seeing the workspace: its windows, tabs and panes, their folders, what runs in them, and what sessions report. |
-| `layout.write`          | none          | Opening, closing, moving and splitting tabs and panes.                                                         |
-| `clipboard.read`        | none          | Reading the clipboard.                                                                                         |
-| `clipboard.write`       | none          | Putting text on the clipboard.                                                                                 |
-| `system.metrics`        | none          | Seeing how busy the processor, memory, graphics card and network are.                                          |
-| `services.use`          | plugin ids    | Calling the services those plugins offer, and hearing their events.                                            |
-| `hosts.show`            | none          | Putting a session of one of the user's Rex servers on show, while a window of Lume has the keyboard.           |
+| Permission              | Scope         | What it allows                                                                                                                   |
+| ----------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `fs.read`               | path patterns | Reading, listing, looking at and watching files and folders.                                                                     |
+| `fs.write`              | path patterns | Creating, changing and deleting files.                                                                                           |
+| `process.run`           | program names | Running those programs, with any arguments.                                                                                      |
+| `process.run-elsewhere` | program names | Running those programs where a session is, on machines the user allows.                                                          |
+| `net`                   | servers       | Connecting to those servers over HTTP and HTTPS.                                                                                 |
+| `panes.read`            | none          | Reading what the terminals show, their scrollback, and what their programs use of the machine.                                   |
+| `panes.write`           | none          | Typing into the terminals.                                                                                                       |
+| `sessions.spawn`        | none          | Starting new terminals: from the user's profiles, or running a program that `process.run` covers.                                |
+| `workspace.read`        | none          | Seeing the workspace: its windows, tabs and panes, their folders, what runs in them, and what sessions report.                   |
+| `layout.write`          | none          | Opening, closing, moving and splitting tabs and panes.                                                                           |
+| `clipboard.read`        | none          | Reading the clipboard.                                                                                                           |
+| `clipboard.write`       | none          | Putting text on the clipboard.                                                                                                   |
+| `system.metrics`        | none          | Seeing how busy the processor, memory, graphics card and network are.                                                            |
+| `services.use`          | plugin ids    | Calling the services those plugins offer, and hearing their events.                                                              |
+| `hosts.show`            | none          | Putting a session of one of the user's Rex servers on show, or connecting to one again, while a window of Lume has the keyboard. |
 
 The [API reference](api.md) says which permission each call needs.
 
@@ -247,7 +247,7 @@ When installing, each permission is put in plain words:
 | `clipboard.write`       | Put text on the clipboard                                                                                                                                  |
 | `system.metrics`        | See how busy the processor, memory, graphics card and network are                                                                                          |
 | `services.use`          | Use what these plugins offer: (the ids)                                                                                                                    |
-| `hosts.show`            | Show a session of one of your Rex servers in the window you work in, when you choose it in the plugin                                                      |
+| `hosts.show`            | Show a session of one of your Rex servers in the window you work in, or connect to one again, when you choose it in the plugin                             |
 
 Three requests come with a warning, because they are close to trusting the plugin with everything:
 

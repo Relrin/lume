@@ -124,6 +124,10 @@ impl Plugins {
                 self.show_host(local, asked).await?;
                 Ok(Value::Null)
             }
+            Call::HostsConnect(asked) => {
+                self.connect_host(local, &asked)?;
+                Ok(Value::Null)
+            }
             Call::LayoutApply(apply) => {
                 let mut intent: Intent = serde_json::from_value(apply.intent)
                     .map_err(|error| api_error(ErrorCode::Invalid, error.to_string()))?;

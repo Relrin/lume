@@ -1333,6 +1333,8 @@ fn the_shells_outlive_the_application_and_come_back_with_it() {
     .expect("the configuration is written");
 
     let app = App::start_on(home.clone(), true, endpoint.clone());
+    // The host is begun by this start of the application, and logs beside its log.
+    let host_log = app.log.with_extension("host.log");
     app.status_with_session();
     let spawned = start_at(&app, &shell, MARK, &["--tab"]);
     let pane = pane_of(&spawned);
@@ -1467,7 +1469,7 @@ fn the_shells_outlive_the_application_and_come_back_with_it() {
         &format!("lume-{MARK}-unsh0wn"),
     ])
     .ok("wait in a session no window shows");
-    let log = app.quit_with(&["command", "lume.app.quit-end-sessions"]);
+    app.quit_with(&["command", "lume.app.quit-end-sessions"]);
     let deadline = Instant::now() + Duration::from_secs(15);
     while pids.iter().any(|pid| process_alive(*pid)) {
         assert!(
@@ -1491,7 +1493,6 @@ fn the_shells_outlive_the_application_and_come_back_with_it() {
     }
 
     // The host's log says what it did and nothing that passed through a terminal.
-    let host_log = log.with_extension("host.log");
     let written = std::fs::read_to_string(&host_log).expect("the host wrote its log");
     assert!(written.contains("the session host is serving"), "{written}");
     for held in [&typed, &more] {
@@ -2362,6 +2363,101 @@ fn twenty_installed_plugins_that_do_not_run_are_not_read_before_the_first_output
         plugin["status"][0]["value"]["text"] == "1"
     });
     assert_eq!(plugin["starts"], 1, "{plugin}");
+    app.quit();
+}
+
+/// Whether the window's dock has the panel `id` at `side`.
+fn docked(app: &App, side: &str, id: &str) -> bool {
+    app.layout()["workspace"]["windows"][0]["dock"][side]["panels"]
+        .as_array()
+        .is_some_and(|panels| panels.iter().any(|panel| panel["id"] == id))
+}
+
+#[test]
+#[ignore = "needs a display and the built application; run with `cargo xtask e2e`"]
+fn a_plugin_sets_a_setting_of_its_own_and_moves_its_panel_to_the_other_side() {
+    let home = home_with_plugins(&["placer"]);
+    let config = home.join("config").join("config.toml");
+    let app = App::start_in(home, false);
+    app.status_with_session();
+    app.until_plugin("test.placer", "the placer to start", |plugin| {
+        logged(plugin, "hosts ")
+    });
+    app.ctl(&[
+        "command",
+        "lume.panel.show",
+        r#"{"panel":"test.placer.side"}"#,
+    ])
+    .ok("showing the panel");
+    drive::until("the panel at the side its manifest names", || {
+        docked(&app, "left", "test.placer.side").then_some(())
+    });
+
+    app.ctl(&["command", "test.placer.place", r#"{"area":"right"}"#])
+        .ok("placing the panel");
+    app.until_plugin("test.placer", "the panel to be placed", |plugin| {
+        logged(plugin, "placed right")
+    });
+    drive::until("the panel at the other side", || {
+        (docked(&app, "right", "test.placer.side") && !docked(&app, "left", "test.placer.side"))
+            .then_some(())
+    });
+    // The setting is in the configuration, under the plugin's own table, as the user
+    // would have written it.
+    let written = std::fs::read_to_string(&config).expect("the configuration is read");
+    let table = written
+        .split("[plugins.\"test.placer\"]")
+        .nth(1)
+        .unwrap_or_else(|| panic!("the plugin has no table: {written}"));
+    assert!(table.contains("side = \"right\""), "{written}");
+    app.quit();
+}
+
+#[test]
+#[ignore = "needs a display and the built application; run with `cargo xtask e2e`"]
+fn a_plugin_is_told_why_a_server_is_not_connected_and_asks_for_it_again() {
+    let home = home_with_plugins(&["placer"]);
+    let config = home.join("config").join("config.toml");
+    let before = std::fs::read_to_string(&config).expect("the configuration is read");
+    // Nothing listens there: the server is refused at once.
+    let server = "\n[[rex.host]]\nlabel = 'Down server'\naddress = 'https://127.0.0.1:9'\n";
+    std::fs::write(&config, before + server).expect("the configuration is written");
+    let app = App::start_in(home, false);
+    app.status_with_session();
+    app.until_plugin("test.placer", "the server to be listed", |plugin| {
+        logged(plugin, "Down server=")
+    });
+    let refused = app.ctl(&[
+        "command",
+        "lume.rex.connect",
+        r#"{"host":"Down server","confirmed":true}"#,
+    ]);
+    assert_ne!(refused.status, 0, "{}", refused.json);
+    app.until_plugin("test.placer", "the reason", |plugin| {
+        logged(plugin, "Down server=failed why")
+    });
+
+    // A server there is none of is said to be none, whoever has the keyboard.
+    app.ctl(&[
+        "command",
+        "test.placer.connect",
+        r#"{"host":"rex:nowhere"}"#,
+    ])
+    .ok("asking for a server there is none of");
+    app.until_plugin("test.placer", "the refusal", |plugin| {
+        logged(plugin, "connect rex:nowhere: not_found")
+    });
+    // The one there is, is begun again, or refused while the window lacks the keyboard.
+    app.ctl(&[
+        "command",
+        "test.placer.connect",
+        r#"{"host":"rex:https://127.0.0.1:9"}"#,
+    ])
+    .ok("asking for the server again");
+    app.until_plugin("test.placer", "the answer", |plugin| {
+        logged(plugin, "connect rex:https://127.0.0.1:9: begun")
+            || logged(plugin, "connect rex:https://127.0.0.1:9: denied")
+    });
     app.quit();
 }
 
@@ -3875,6 +3971,126 @@ fn status_text(plugin: &Value, item: &str) -> Option<String> {
         .find(|one| one["item"] == item)?["value"]["text"]
         .as_str()
         .map(str::to_owned)
+}
+
+#[test]
+#[ignore = "needs a display and the built application; run with `cargo xtask e2e`"]
+fn the_sidebar_plugin_lists_the_workspace_with_what_git_review_says_and_keeps_its_settings() {
+    const ID: &str = "addons.sidebar";
+    let built = |name: &str| {
+        plugins_repo()
+            .map(|folder| folder.join("plugins").join(name))
+            .filter(|plugin| plugin.join("dist").join("host.js").is_file())
+    };
+    let (Some(sidebar), Some(review)) = (built("sidebar"), built("git-review")) else {
+        println!(
+            "skipped: the lume-addons repository is not beside this one, and LUME_ADDONS names \
+             none with plugins/sidebar and plugins/git-review built in it"
+        );
+        return;
+    };
+    if !on_path("git") {
+        println!("skipped: there is no git on this machine");
+        return;
+    }
+
+    // A repository with one commit and two files changed since.
+    let home = home_with_plugins(&[]);
+    let config = home.join("config").join("config.toml");
+    let repository = home.join("repository");
+    std::fs::create_dir_all(&repository).unwrap();
+    std::fs::write(repository.join("one.txt"), "one\n").unwrap();
+    std::fs::write(repository.join("two.txt"), "two\n").unwrap();
+    git_in(&repository, &["init", "--quiet"]);
+    git_in(&repository, &["add", "-A"]);
+    git_in(&repository, &["commit", "--quiet", "-m", "one"]);
+    std::fs::write(repository.join("one.txt"), "one, changed\n").unwrap();
+    std::fs::write(repository.join("two.txt"), "two, changed\n").unwrap();
+
+    for plugin in [&review, &sidebar] {
+        let (done, said) = plugin_command(&home, &["link", &plugin.display().to_string()]);
+        assert!(done, "{said}");
+    }
+
+    let pages = cfg!(windows).then(|| Pages { port: free_port() });
+    let environment: Vec<(&str, String)> = pages
+        .iter()
+        .flat_map(|pages| {
+            [
+                (
+                    "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+                    format!("--remote-debugging-port={}", pages.port),
+                ),
+                (
+                    "WEBVIEW2_USER_DATA_FOLDER",
+                    home.join("webview").display().to_string(),
+                ),
+            ]
+        })
+        .collect();
+    let endpoint = format!("e2e-{}-sidebar", std::process::id());
+    let app = App::start_on_with(home.clone(), false, endpoint, &environment);
+    app.status_with_session();
+    app.until_plugin(ID, "the plugin to be read", |plugin| {
+        plugin["state"] == "ready"
+    });
+    let root = serde_json::json!({ "root": repository }).to_string();
+    app.ctl(&["command", "lume.workspace.set-root", &root])
+        .ok("set the workspace's folder");
+
+    // The panel goes to the left, where its manifest says.
+    app.ctl(&[
+        "command",
+        "lume.panel.show",
+        r#"{"panel":"addons.sidebar.sidebar"}"#,
+    ])
+    .ok("show the sidebar");
+    drive::until("the sidebar at the left", || {
+        docked(&app, "left", "addons.sidebar.sidebar").then_some(())
+    });
+
+    if let Some(pages) = &pages {
+        // This machine with its workspace, and beside it what Git review says of the
+        // workspace's folder: two files changed.
+        pages.until_text(
+            "ui/sidebar.html",
+            &["Workspaces", "This PC", "local", "\u{25cf}2"],
+        );
+
+        // The Sidebar page writes a setting into the configuration, and the panel follows.
+        app.ctl(&[
+            "command",
+            "lume.settings.open",
+            r#"{"section":"plugin:addons.sidebar"}"#,
+        ])
+        .ok("open the Sidebar page");
+        pages.until_text("ui/settings.html", &["Density", "Compact", "Live preview"]);
+        let pressed = pages.evaluate(
+            "ui/settings.html",
+            "(() => { const button = [...document.querySelectorAll('button')]\
+             .find((one) => one.textContent.trim() === 'Compact'); \
+             if (!button) return false; button.click(); return true; })()",
+        );
+        assert_eq!(pressed, Some(Value::Bool(true)), "Compact has a button");
+        drive::until("the setting in the configuration", || {
+            let written = std::fs::read_to_string(&config).unwrap_or_default();
+            written
+                .split("[plugins.\"addons.sidebar\"]")
+                .nth(1)
+                .is_some_and(|table| table.contains("density = \"compact\""))
+                .then_some(())
+        });
+        drive::until("the panel's rows to be compact", || {
+            let height = pages.evaluate(
+                "ui/sidebar.html",
+                "document.querySelector('.sb-root')?.style.getPropertyValue('--sb-h') ?? ''",
+            );
+            (height == Some(Value::String("28px".to_owned()))).then_some(())
+        });
+    } else {
+        println!("not looked at here: what the views draw (only WebView2 has a port for it)");
+    }
+    app.quit();
 }
 
 #[test]

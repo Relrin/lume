@@ -319,6 +319,7 @@
   Object.assign(namespace(["hosts"]), {
     list: () => request("hosts.list", {}),
     show: (host, session) => request("hosts.show", { host, session }),
+    connect: (host) => request("hosts.connect", { host }),
   });
   Object.assign(namespace(["kv"]), {
     get: (key) => request("kv.get", { key }),
