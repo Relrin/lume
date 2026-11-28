@@ -23,6 +23,9 @@
     "mode": "in-process",
     "idle-exit": 60
   },
+  "transport": {
+    "carrier": "websocket"
+  },
   "appearance": {
     "theme-light": "lume-light",
     "theme-dark": "lume-dark",
@@ -246,6 +249,20 @@ export interface BindingEntry {
 export type BindingValue = string | BindingEntry | readonly BindingEntry[];
 
 /**
+ * What carries a terminal's bytes between the application and the page of a window.
+ */
+export type CarrierKind =
+  /**
+   * The webview's own channel to the application.
+   */
+  | "channel"
+  /**
+   * A WebSocket on this machine's loopback address, which a page may open only with
+   * a ticket the application handed it. A page that cannot open it uses the channel.
+   */
+  | "websocket";
+
+/**
  * What happens to a pane when its program ends.
  */
 export type CloseOnExit =
@@ -327,6 +344,10 @@ export interface Config {
    * The terminals.
    */
   readonly terminal: TerminalConfig;
+  /**
+   * How the application's windows reach their terminals.
+   */
+  readonly transport: TransportConfig;
   /**
    * The application's windows.
    */
@@ -1837,6 +1858,17 @@ export type TitleBar =
    * The window system draws it.
    */
   | "system";
+
+/**
+ * How the application's windows reach their terminals.
+ */
+export interface TransportConfig {
+  /**
+   * What carries a terminal's bytes between the application and a window's page.
+   * Read when the application starts.
+   */
+  readonly carrier: CarrierKind;
+}
 
 /**
  * The application's windows.

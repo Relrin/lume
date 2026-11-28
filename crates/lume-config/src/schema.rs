@@ -47,6 +47,8 @@ pub struct Config {
     pub workspace: WorkspaceConfig,
     /// The session host, which runs the programs in the terminals.
     pub host: HostSettings,
+    /// How the application's windows reach their terminals.
+    pub transport: TransportConfig,
     /// How things look: the theme and what overrides it.
     pub appearance: AppearanceConfig,
     /// The fonts.
@@ -278,6 +280,27 @@ impl Default for HostSettings {
             idle_exit: HOST_IDLE_EXIT_SECONDS_DEFAULT,
         }
     }
+}
+
+/// What carries a terminal's bytes between the application and the page of a window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum CarrierKind {
+    /// The webview's own channel to the application.
+    Channel,
+    /// A WebSocket on this machine's loopback address, which a page may open only with
+    /// a ticket the application handed it. A page that cannot open it uses the channel.
+    #[default]
+    Websocket,
+}
+
+/// How the application's windows reach their terminals.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct TransportConfig {
+    /// What carries a terminal's bytes between the application and a window's page.
+    /// Read when the application starts.
+    pub carrier: CarrierKind,
 }
 
 /// Workspaces.

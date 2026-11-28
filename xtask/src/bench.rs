@@ -54,7 +54,7 @@ const PAGE_CHECKS: [&str; 3] = ["outputCommits", "outputBytes", "switchCommits"]
 type Limits = BTreeMap<String, Limit>;
 
 /// What one number is held to.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Limit {
     /// The number must not be above this.
@@ -827,6 +827,130 @@ pub fn views_only() -> Result<()> {
     let report = time_views(Profile::Release)?;
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
+}
+
+/// The numbers of the benchmark suite that depend on what carries the bytes between
+/// the core and the page.
+const CARRIER_NUMBERS: [&str; 14] = [
+    "transport.mibPerSecond",
+    "intoTerminal.mibPerSecond",
+    "echoBurst.p50",
+    "echoBurst.p99",
+    "echoSpaced.p50",
+    "echoSpaced.p99",
+    "flood.echo.p50",
+    "flood.echo.p99",
+    "flood.framesPerSecond",
+    "flood.inputToFrame.p95",
+    "echoShell.p50",
+    "echoShell.p99",
+    "hydrate.attach.p50",
+    "hydrate.madeAndLoaded.p50",
+];
+
+/// The environment variable that names the carrier a suite's page uses.
+const CARRIER_VARIABLE: &str = "LUME_HARNESS_CARRIER";
+
+/// Times the benchmark suite over each carrier `which` names (`channel`, `websocket`
+/// or `both`), prints the numbers that depend on the carrier side by side, and holds
+/// each run to the limits of `profile` that it has.
+pub fn carriers(profile: &str, which: &str) -> Result<()> {
+    let carriers: &[&str] = match which {
+        "channel" => &["channel"],
+        "websocket" => &["websocket"],
+        "both" => &["channel", "websocket"],
+        other => bail!("no carrier called {other}: channel, websocket or both"),
+    };
+    let limits = load_limits(profile)?;
+    let mut reports = serde_json::Map::new();
+    let mut failed = Vec::new();
+    for carrier in carriers {
+        println!("bench: running the benchmark suite with the {carrier} carrier");
+        let suite = suites::run_in_webview_with(
+            Profile::Release,
+            "bench",
+            &[],
+            &[(CARRIER_VARIABLE, carrier)],
+        )?;
+        if suite.json["carrier"].as_str() != Some(carrier) {
+            failed.push(format!(
+                "the {carrier} run was carried by {}",
+                suite.json["carrier"]
+            ));
+        }
+        if !suite.passed {
+            failed.push(format!(
+                "the {carrier} run did not finish every measurement"
+            ));
+        }
+        reports.insert((*carrier).to_owned(), suite.json);
+    }
+    let path = paths::root()
+        .join("target")
+        .join("bench")
+        .join("carriers.json");
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let reports = Value::Object(reports);
+    std::fs::write(&path, serde_json::to_string_pretty(&reports)?)
+        .with_context(|| format!("writing {}", path.display()))?;
+
+    println!();
+    print_side_by_side(&reports, carriers);
+    for carrier in carriers {
+        let report = &reports[*carrier];
+        let held: Limits = limits
+            .iter()
+            .filter(|(path, _)| CARRIER_NUMBERS.contains(&path.as_str()))
+            .map(|(path, limit)| (path.clone(), limit.clone()))
+            .collect();
+        let outside = judge(report, &held)
+            .iter()
+            .filter(|row| matches!(row.verdict, Verdict::Outside | Verdict::Missing))
+            .map(|row| row.path.clone())
+            .collect::<Vec<_>>();
+        if !outside.is_empty() {
+            failed.push(format!(
+                "with the {carrier} carrier, outside the {profile} limits: {}",
+                outside.join(", ")
+            ));
+        }
+        for problem in report["problems"].as_array().into_iter().flatten() {
+            println!(
+                "bench: {carrier}: not measured: {}",
+                problem.as_str().unwrap_or_default()
+            );
+        }
+    }
+    println!("\nbench: the full reports are in {}", path.display());
+    if !failed.is_empty() {
+        bail!("{}", failed.join("; "));
+    }
+    Ok(())
+}
+
+/// The numbers that depend on the carrier, one column for each carrier.
+fn print_side_by_side(reports: &Value, carriers: &[&str]) {
+    let width = CARRIER_NUMBERS
+        .iter()
+        .map(|path| path.len())
+        .max()
+        .unwrap_or(0);
+    let mut heading = format!("{:width$}", "");
+    for carrier in carriers {
+        heading.push_str(&format!("  {carrier:>10}"));
+    }
+    println!("{heading}");
+    for path in CARRIER_NUMBERS {
+        let mut line = format!("{path:width$}");
+        for carrier in carriers {
+            let cell = number_at(&reports[*carrier], path)
+                .map_or_else(|| "-".to_owned(), |value| format!("{value:.2}"));
+            line.push_str(&format!("  {cell:>10}"));
+        }
+        println!("{line}");
+    }
 }
 
 /// Measures the release build and compares the numbers with the limits of `profile`.

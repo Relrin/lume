@@ -18,7 +18,8 @@ import { deliverViewEvent, reloadPluginFrames } from "../plugins/frame/registry.
 import { createRexStore, type RexStore } from "../rex/store.ts";
 import { CoreGate } from "../shell/boot/gate.ts";
 import { NoticeStore, sentence } from "../shell/notices.ts";
-import { TauriCarrier, type Carrier } from "../transport/carrier.ts";
+import type { Carrier } from "../transport/carrier.ts";
+import { AppCarrier } from "../transport/websocket-carrier.ts";
 import { createWindowStateStore, type WindowStateStore } from "../window/state.ts";
 import type { InstalledPlugin } from "./plugins.ts";
 import { NO_LISTS, type SettingsLists, type SettingWrite } from "./model.ts";
@@ -294,6 +295,6 @@ let app: Promise<SettingsApp> | undefined;
 
 /** The settings window's page. The first call starts it; every call gets the same one. */
 export function settingsApp(): Promise<SettingsApp> {
-  app ??= startSettings(new TauriCarrier());
+  app ??= startSettings(new AppCarrier());
   return app;
 }

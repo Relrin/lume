@@ -42,7 +42,8 @@ export interface Carrier {
 /** The request header that names the carrier a raw request belongs to. */
 const CARRIER_HEADER = "lume-carrier";
 
-interface WireOpened {
+/** What opening a carrier says, as the core sends it. */
+export interface WireOpened {
   carrier: number;
   limits: {
     max_payload: number;
@@ -51,6 +52,20 @@ interface WireOpened {
     credit_window: number;
   };
   default_backend: string;
+}
+
+/** What opening a carrier says, as the page uses it. */
+export function openedFromWire(opened: WireOpened): CarrierOpened {
+  return {
+    carrier: opened.carrier,
+    limits: {
+      maxPayload: opened.limits.max_payload,
+      maxControlMessage: opened.limits.max_control_message,
+      maxHydrate: opened.limits.max_hydrate,
+    },
+    creditWindow: opened.limits.credit_window,
+    defaultBackend: opened.default_backend,
+  };
 }
 
 /**
@@ -68,16 +83,7 @@ export class TauriCarrier implements Carrier {
     });
     const opened = await invoke<WireOpened>("carrier_open", { channel });
     this.#id = opened.carrier;
-    return {
-      carrier: opened.carrier,
-      limits: {
-        maxPayload: opened.limits.max_payload,
-        maxControlMessage: opened.limits.max_control_message,
-        maxHydrate: opened.limits.max_hydrate,
-      },
-      creditWindow: opened.limits.credit_window,
-      defaultBackend: opened.default_backend,
-    };
+    return openedFromWire(opened);
   }
 
   async send(frames: Uint8Array): Promise<void> {

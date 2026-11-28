@@ -52,6 +52,9 @@ Commands:
   bench [--profile <name>]
                Build for release, measure, and hold the numbers to the limits in
                tests/bench/budgets.toml (profile `reference` unless another is named)
+  bench --carrier <channel|websocket|both>
+               Build for release and time only what carries a terminal's bytes to
+               the page, over the carrier named or over each in turn, side by side
   bench --startup
                Build for release and time only the application's starts, printing
                each start's marks and their middle values; nothing is judged
@@ -132,6 +135,10 @@ fn main() -> Result<()> {
         ["release", rest @ ..] => release::run(rest),
         ["bench"] => bench("reference"),
         ["bench", "--profile", profile] => bench(profile),
+        ["bench", "--carrier", which] => {
+            build_release_for_testing()?;
+            bench::carriers("reference", which)
+        }
         ["bench", "--views"] => {
             build_release_for_testing()?;
             bench::views_only()

@@ -22,6 +22,7 @@ commands! {
     commands::probe_done                   => [probe];
     commands::carrier_open                 => [terminal, settings, harness];
     commands::carrier_send                 => [terminal, settings, harness];
+    commands::carrier_ws_ticket            => [terminal, settings, harness];
     commands::session_spawn                => [harness];
     commands::session_attach               => [terminal, harness];
     commands::session_kill                 => [harness];

@@ -2830,6 +2830,31 @@
       },
       "type": "object"
     },
+    "transport": {
+      "default": {
+        "carrier": "websocket"
+      },
+      "description": "How the application's windows reach their terminals.",
+      "properties": {
+        "carrier": {
+          "default": "websocket",
+          "description": "What carries a terminal's bytes between the application and a window's page.\nRead when the application starts.",
+          "oneOf": [
+            {
+              "const": "channel",
+              "description": "The webview's own channel to the application.",
+              "type": "string"
+            },
+            {
+              "const": "websocket",
+              "description": "A WebSocket on this machine's loopback address, which a page may open only with\na ticket the application handed it. A page that cannot open it uses the channel.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
     "window": {
       "default": {
         "bell-attention": true,

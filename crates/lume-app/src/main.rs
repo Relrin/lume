@@ -35,6 +35,7 @@ mod builtins;
 #[cfg_attr(not(test), allow(dead_code))]
 mod capabilities;
 mod carrier;
+mod carrier_ws;
 mod clipboard;
 mod command_registry;
 mod commands;
@@ -83,7 +84,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use lume_config::schema::{Confirm, HostMode, HostSettings};
+use lume_config::schema::{CarrierKind, Confirm, HostMode, HostSettings};
 use lume_config::{ColorScheme, Dirs};
 use lume_ipc::Listener;
 use lume_layout::{Intent, Store};
@@ -178,6 +179,16 @@ fn local_sessions(
         }
     };
     LocalSessions { backend, warning }
+}
+
+/// The carrier a test suite's page uses: the one named in the environment, or the one
+/// a terminal uses unless its settings say otherwise.
+fn harness_carrier() -> CarrierKind {
+    match std::env::var(tuning::HARNESS_CARRIER_VARIABLE).as_deref() {
+        Ok("channel") => CarrierKind::Channel,
+        Ok("websocket") => CarrierKind::Websocket,
+        _ => CarrierKind::default(),
+    }
 }
 
 /// Starts the backend whose terminals run a benchmark's built-in programs. They are
@@ -402,6 +413,15 @@ fn main() -> ExitCode {
     let host_settings = user
         .as_ref()
         .map(|config| config.current().config.host.clone());
+    let carrier_kind = match mode {
+        Mode::Terminal => user
+            .as_ref()
+            .map(|config| config.current().config.transport.carrier)
+            .unwrap_or_default(),
+        // A suite has no settings; a benchmark names the carrier it measures.
+        Mode::Harness(_) => harness_carrier(),
+        Mode::Probe => CarrierKind::Channel,
+    };
 
     let router = Router::new();
     // Only the terminal needs sessions on this machine. A benchmark times real shells
@@ -459,6 +479,7 @@ fn main() -> ExitCode {
 
     let endpoint = args.endpoint.clone();
     let loading = Arc::clone(&state);
+    let ws_state = Arc::clone(&state);
     let serving = Arc::clone(&state);
     // One thread owns the clipboard; pages and plugins reach it through it.
     let clipboard = ClipboardThread::start();
@@ -484,6 +505,28 @@ fn main() -> ExitCode {
         .manage(Arc::clone(&tokens))
         .setup(move |app| {
             marks.setup();
+            if carrier_kind == CarrierKind::Websocket {
+                let handle = app.handle().clone();
+                let opening = Arc::clone(&ws_state);
+                let on_open: carrier_ws::OnOpen = Arc::new(move |label, carrier| {
+                    let opened = commands::opened_carrier(&handle, &opening, label, carrier);
+                    serde_json::to_value(opened).unwrap_or_default()
+                });
+                let server = carrier_ws::WsServer::new(
+                    Arc::clone(&ws_state),
+                    carrier_ws::WsServer::app_origins(),
+                    on_open,
+                );
+                match server {
+                    Ok(server) => {
+                        app.manage(server);
+                    }
+                    // The pages ask for a ticket, get none, and use the channel.
+                    Err(error) => {
+                        tracing::error!(%error, "the WebSocket carrier could not listen");
+                    }
+                }
+            }
             if matches!(mode, Mode::Harness(_)) {
                 harness::start(app)?;
             }

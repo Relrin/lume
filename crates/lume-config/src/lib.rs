@@ -65,8 +65,8 @@ pub use profiles::{
 };
 pub use rex::{RexConfig, RexHostEntry};
 pub use schema::{
-    CloseOnExit, Config, ProgramIcon, TileColor, WindowCorners, WorkspaceSettings, config_schema,
-    default_config_text,
+    CarrierKind, CloseOnExit, Config, ProgramIcon, TileColor, WindowCorners, WorkspaceSettings,
+    config_schema, default_config_text,
 };
 pub use source::{Problem, ProblemKind, Source};
 pub use store::{ConfigStore, ListedProfile, Resolved, SshProfile, WslProfile, check_setting};

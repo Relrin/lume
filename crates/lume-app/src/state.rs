@@ -324,6 +324,22 @@ impl AppState {
         }
     }
 
+    /// Retires the carrier `carrier` of the webview called `label`, if that is still
+    /// the webview's carrier: its connection has closed. A newer one is left alone.
+    pub fn retire_carrier(self: &Arc<Self>, label: &str, carrier: u32) {
+        let link = {
+            let mut links = lock(&self.links);
+            if links.get(label).is_some_and(|link| link.id() == carrier) {
+                links.remove(label)
+            } else {
+                None
+            }
+        };
+        if let Some(link) = link {
+            self.retire_link(label, link);
+        }
+    }
+
     fn retire_link(self: &Arc<Self>, label: &str, link: Arc<Link>) {
         let held: Vec<SessionKey> = lock(&self.sessions)
             .iter()

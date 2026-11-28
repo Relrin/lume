@@ -47,6 +47,13 @@
 # running program before it exits. 0 keeps it running.
 # idle-exit = 60
 
+[transport]
+# What carries a terminal's bytes between Lume and a window: "websocket", a WebSocket on
+# this machine's loopback address that only Lume's own pages can open, or "channel", the
+# webview's own channel. A window that cannot open the WebSocket uses the channel. Read
+# when Lume starts.
+# carrier = "websocket"
+
 [appearance]
 # The theme, whatever the system's colour scheme is. Left out, the theme follows the
 # system and is one of the two below. Built in are "lume-dark" and "lume-midnight"

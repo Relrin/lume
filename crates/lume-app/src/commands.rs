@@ -22,6 +22,7 @@ use tauri::{AppHandle, Manager, State, Webview};
 
 use crate::args::{Args, Mode};
 use crate::carrier::TauriChannelCarrier;
+use crate::carrier_ws::{Ticket, WsServer};
 use crate::clipboard::ClipboardThread;
 use crate::error::CommandError;
 use crate::fonts::Fonts;
@@ -199,10 +200,20 @@ pub async fn carrier_open(
 ) -> Result<Opened, CommandError> {
     let carrier = Arc::new(TauriChannelCarrier(channel));
     let opened = state.open(webview.label(), carrier).await;
+    Ok(opened_carrier(
+        webview.app_handle(),
+        &state,
+        webview.label(),
+        opened,
+    ))
+}
+
+/// What a page is told when its carrier `carrier` has opened, whatever carries it.
+pub fn opened_carrier(app: &AppHandle, state: &AppState, label: &str, carrier: u32) -> Opened {
     // A page whose code stops running is noticed, and its window brought back.
-    crate::freeze::watch(webview.app_handle(), webview.label(), opened);
-    Ok(Opened {
-        carrier: opened,
+    crate::freeze::watch(app, label, carrier);
+    Opened {
+        carrier,
         limits: Limits {
             max_payload: MAX_PAYLOAD,
             max_control_message: MAX_CONTROL_MESSAGE,
@@ -210,7 +221,21 @@ pub async fn carrier_open(
             credit_window: CREDIT_WINDOW,
         },
         default_backend: state.default_backend(),
-    })
+    }
+}
+
+/// A ticket for the page's carrier over a WebSocket, or nothing when frames are to
+/// travel on the webview's channel. The page opens that carrier with it, instead of
+/// calling `carrier_open`.
+#[tauri::command]
+pub async fn carrier_ws_ticket(webview: Webview) -> Result<Option<Ticket>, CommandError> {
+    let Some(server) = webview
+        .try_state::<Arc<WsServer>>()
+        .map(|server| Arc::clone(&server))
+    else {
+        return Ok(None);
+    };
+    server.ticket(webview.label()).map(Some)
 }
 
 /// Takes the frames a page sends on its streams: input, size requests, facts, credit

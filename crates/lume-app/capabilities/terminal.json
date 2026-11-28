@@ -8,6 +8,7 @@
     "allow-webview-info",
     "allow-carrier-open",
     "allow-carrier-send",
+    "allow-carrier-ws-ticket",
     "allow-session-attach",
     "allow-clipboard-read",
     "allow-clipboard-write",

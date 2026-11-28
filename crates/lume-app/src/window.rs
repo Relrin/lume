@@ -151,7 +151,9 @@ fn described(app: &AppHandle) -> Result<tauri::utils::config::WindowConfig, Stri
 /// to load). So every connection the browser would make goes to a proxy that is not
 /// there, loopback addresses included: nothing reaches another machine or a program on
 /// this one, and no name is looked up. While the page comes from the development
-/// server, that server alone is reached directly.
+/// server, that server alone is reached directly; and when the pages' frames travel on
+/// a WebSocket, its port on the loopback address is reached directly too. That port
+/// lets in only the application's own pages, with a ticket.
 ///
 /// The first part keeps what the webview is otherwise started with: no mini menu over
 /// selected text, no PDF viewer of its own, no SmartScreen lookups of addresses.
@@ -168,6 +170,9 @@ pub fn browser_args() -> String {
     };
     args.push(' ');
     args.push_str(bypass);
+    if let Some(port) = crate::carrier_ws::listening_port() {
+        args.push_str(&format!(";127.0.0.1:{port}"));
+    }
     args
 }
 

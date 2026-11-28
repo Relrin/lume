@@ -10,6 +10,7 @@ export type CommandName =
   | "probe_done"
   | "carrier_open"
   | "carrier_send"
+  | "carrier_ws_ticket"
   | "session_spawn"
   | "session_attach"
   | "session_kill"

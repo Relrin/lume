@@ -16,7 +16,7 @@ import type { Vt } from "@lume/vt";
 
 import { SCROLLBACK_DEFAULT_LINES, SCROLLBACK_MAX_BYTES } from "../limits.ts";
 import { DEFAULT_APPEARANCE, factsPalette } from "../theme.ts";
-import { TauriCarrier } from "../transport/carrier.ts";
+import { AppCarrier } from "../transport/websocket-carrier.ts";
 import { TransportClient, type Attachment } from "../transport/client.ts";
 import type { ClientFacts, Launcher } from "../transport/types.ts";
 import { timeCursorFx, type FxBench } from "./fx-bench.ts";
@@ -80,6 +80,8 @@ export interface BenchReport {
   readonly devicePixelRatio: number;
   /** Whether the page was hidden at any point, which slows frames and timers. */
   readonly hidden: boolean;
+  /** What carried the frames: `websocket` or `channel`; `null` if no carrier opened. */
+  readonly carrier: "websocket" | "channel" | null;
   /** Full redraws of a 200 by 60 screen, for each tier the webview offers. */
   readonly redraw: Record<string, RedrawTiming>;
   /** Tiers the webview does not offer, and why. */
@@ -467,9 +469,9 @@ export async function runBench(vt: Vt, progress: (text: string) => void): Promis
   const terminal = await measure("timing the terminal", () => timeTerminal(vt));
   const cursorFx = await measure("timing the cursor's effects", () => timeCursorFx(parent));
 
-  const client = await measure("opening the carrier", () =>
-    TransportClient.open(new TauriCarrier()),
-  );
+  // The core says which carrier the suite measures; this one takes whichever it offers.
+  const carrier = new AppCarrier();
+  const client = await measure("opening the carrier", () => TransportClient.open(carrier));
   let transport: Throughput | null = null;
   let intoTerminal: Throughput | null = null;
   let echoBurst: Timing | null = null;
@@ -522,6 +524,7 @@ export async function runBench(vt: Vt, progress: (text: string) => void): Promis
     ok: problems.length === 0,
     devicePixelRatio: window.devicePixelRatio,
     hidden,
+    carrier: carrier.kind ?? null,
     redraw: drawing?.redraw ?? {},
     unavailable: drawing?.unavailable ?? {},
     cursorFx: cursorFx ?? {},

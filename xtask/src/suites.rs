@@ -64,6 +64,16 @@ pub struct Report {
 /// The report is read from a file: a windowed program has no standard output on every
 /// platform. `extra` is passed on to the application after the suite's name.
 pub fn run_in_webview(profile: Profile, suite: &str, extra: &[&str]) -> Result<Report> {
+    run_in_webview_with(profile, suite, extra, &[])
+}
+
+/// [`run_in_webview`], with variables set in the application's environment.
+pub fn run_in_webview_with(
+    profile: Profile,
+    suite: &str,
+    extra: &[&str],
+    env: &[(&str, &str)],
+) -> Result<Report> {
     let dir = out_dir();
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     let report = dir.join(format!("{suite}.json"));
@@ -74,6 +84,7 @@ pub fn run_in_webview(profile: Profile, suite: &str, extra: &[&str]) -> Result<R
         .args(["--harness", suite, "--report"])
         .arg(&report)
         .args(extra)
+        .envs(env.iter().copied())
         .current_dir(paths::root())
         .status()
         .with_context(|| format!("starting the {suite} suite"))?;

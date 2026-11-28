@@ -16,6 +16,12 @@ pub const REATTACH_GRACE: Duration = Duration::from_secs(5);
 /// long, and bounds what is in flight beyond a stream's credit.
 pub const CARRIER_BATCH_MAX: usize = 256 * 1024;
 
+/// How long a ticket for the WebSocket carrier stays good. The page uses it at once.
+pub const CARRIER_TICKET_LIFETIME: Duration = Duration::from_secs(10);
+
+/// How long a connection to the WebSocket carrier may take to shake hands.
+pub const CARRIER_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// The most one read of a plugin's stream gives a view: what one frame carries.
 pub const PIPE_READ_MAX: usize = 64 * 1024;
 
@@ -257,6 +263,10 @@ pub const FOLDERS_LISTED_MAX: usize = 2000;
 /// it asks for another, in milliseconds.
 pub const COMMAND_WAIT_VARIABLE: &str = "LUME_TEST_COMMAND_WAIT_MS";
 pub const HIDDEN_VIEW_VARIABLE: &str = "LUME_TEST_HIDDEN_VIEW_MS";
+
+/// What names the carrier a test suite's page uses, `websocket` or `channel`, so that a
+/// benchmark can measure either.
+pub const HARNESS_CARRIER_VARIABLE: &str = "LUME_HARNESS_CARRIER";
 
 /// A limit that a test of a debug build asked for in the environment, so that it need
 /// not wait out the usual one. A release build has no such thing.

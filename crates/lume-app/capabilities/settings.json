@@ -9,6 +9,7 @@
     "allow-about-info",
     "allow-carrier-open",
     "allow-carrier-send",
+    "allow-carrier-ws-ticket",
     "allow-clipboard-write",
     "allow-font-families",
     "allow-commands-list",

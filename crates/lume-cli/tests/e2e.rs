@@ -293,6 +293,65 @@ fn every_shell_on_this_machine_runs_in_the_window() {
 
 #[test]
 #[ignore = "needs a display and the built application; run with `cargo xtask e2e`"]
+fn a_shell_runs_in_the_window_over_the_websocket_carrier() {
+    use support::drive::{application_in, asked, watch};
+
+    let shell = shells()
+        .into_iter()
+        .next()
+        .expect("no shell was found to test with");
+    let home = home_with_plugins(&[]);
+    let config = home.join("config").join("config.toml");
+    let mut settings = std::fs::read_to_string(&config).unwrap();
+    settings.push_str(
+        "
+[transport]
+carrier = \"websocket\"
+",
+    );
+    std::fs::write(&config, settings).unwrap();
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    let endpoint = format!("e2e-ws-{}-{number}", std::process::id());
+    let (app, pages) = application_in(home, endpoint, &[], &[]);
+    app.status_with_session();
+    // The page can be watched only where it has a debugging port.
+    let watched = cfg!(windows);
+    if watched {
+        watch(&pages);
+    }
+    exercise(&app, &shell);
+    if watched {
+        // Every frame the page sent went on the socket: none as a command.
+        let commands = asked(&pages);
+        assert!(
+            !commands
+                .iter()
+                .any(|name| name == "carrier_send" || name == "carrier_open"),
+            "{commands:?}"
+        );
+    }
+    app.quit();
+}
+
+#[test]
+#[ignore = "needs a display and the built application; run with `cargo xtask e2e`"]
+fn a_shell_runs_in_the_window_over_the_webview_s_channel() {
+    let shell = shells()
+        .into_iter()
+        .next()
+        .expect("no shell was found to test with");
+    let app = App::start_with(
+        "
+[transport]
+carrier = \"channel\"
+",
+    );
+    exercise(&app, &shell);
+    app.quit();
+}
+
+#[test]
+#[ignore = "needs a display and the built application; run with `cargo xtask e2e`"]
 fn a_wait_that_is_not_met_times_out_and_says_so() {
     let app = App::start();
     let waited = Command::new(lume())

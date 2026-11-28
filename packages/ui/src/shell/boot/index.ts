@@ -27,7 +27,8 @@ import { followPluginStatus } from "../../plugins/status.ts";
 import type { SearchController } from "../../search/controller.ts";
 import { startStep } from "../../start-marks.ts";
 import { PromptStore } from "../../terminal/prompts.ts";
-import { TauriCarrier, type Carrier } from "../../transport/carrier.ts";
+import type { Carrier } from "../../transport/carrier.ts";
+import { AppCarrier } from "../../transport/websocket-carrier.ts";
 import { closeRequested, confirmRequested, type ClosingApp } from "../closing.ts";
 import { NoticeStore } from "../notices.ts";
 import { workOf } from "../work.ts";
@@ -252,6 +253,6 @@ let page: Promise<ShellApp> | undefined;
 
 /** The window's page. The first call starts it; every call gets the same one. */
 export function shellApp(): Promise<ShellApp> {
-  page ??= startShell(new TauriCarrier());
+  page ??= startShell(new AppCarrier());
   return page;
 }
