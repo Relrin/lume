@@ -526,7 +526,11 @@ impl Panes {
     /// The current workspace: the one of the tab on show in the window the user works
     /// in, or the one that holds the layout.
     pub fn current_workspace(&self) -> String {
-        let layout = self.workspace();
+        self.current_of(self.workspace())
+    }
+
+    /// The current workspace of `layout`, which is the layout on show.
+    pub(crate) fn current_of(&self, layout: Workspace) -> String {
         let focused = layout
             .focused_window
             .and_then(|window| layout.window(window))
@@ -1043,7 +1047,9 @@ impl Panes {
             }
         })
         .await
-        .map_err(|error| CommandError::internal(error.to_string()))?
+        .map_err(|error| CommandError::internal(error.to_string()))??;
+        self.workspaces_changed();
+        Ok(())
     }
 
     /// Sets the folder the new terminals of the current workspace start in, or takes it

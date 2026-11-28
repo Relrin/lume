@@ -302,6 +302,12 @@ A panel in a dock area of the window: a `list`, drawn by Lume from rows the plug
 | `before` | string  | none    | The panel it goes right before.                                                                        |
 | `after`  | string  | none    | The panel it goes right after.                                                                         |
 | `order`  | integer | none    | Where it goes when no neighbour is named.                                                              |
+| `header` | boolean | `true`  | Whether Lume draws its header, with its title and buttons. Only a `frame` panel may leave it out.      |
+| `width`  | integer | none    | How wide its dock area is made when it is the first panel put there, 120 to 800. At the bottom, high.  |
+
+A `frame` panel without a header draws its own. Its dock area is still folded and resized as any
+other, and the panel is moved and closed from the command palette. The user's own size for the dock
+area wins over `width` once they have one.
 
 A `list` panel needs the plugin to have code (`main`), which gives its rows. A `frame` panel does
 not.
@@ -431,10 +437,11 @@ lume.commands.register("show", async (args) => {
 
 A function other plugins may call. See [services](permissions.md#services-between-plugins).
 
-| Key           | Type   | Default | What it is                        |
-| ------------- | ------ | ------- | --------------------------------- |
-| `name`        | string | needed  | The service's name.               |
-| `description` | string | none    | One line, 300 characters at most. |
+| Key           | Type   | Default | What it is                                                                               |
+| ------------- | ------ | ------- | ---------------------------------------------------------------------------------------- |
+| `name`        | string | needed  | The service's name.                                                                      |
+| `description` | string | none    | One line, 300 characters at most.                                                        |
+| `events`      | list   | `[]`    | The [events](permissions.md#events) the plugin sends; each name once among its services. |
 
 ## `[[contributes.images]]`
 

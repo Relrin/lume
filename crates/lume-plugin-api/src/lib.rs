@@ -34,6 +34,7 @@ use types::{
     StatusSet, StreamId, StreamRead, StreamWrite, Subscribe, UiConfirm, UiPick, UiToast,
     ViewInstance, ViewsInstances, ViewsPost, WorkspaceInfo,
 };
+use types::{HostEntry, HostsShow, ServicesNotify, ServicesSubscribe, WorkspaceListed};
 use types::{OpenedView, StreamGrant, StreamRevoke, UiOpenView};
 
 /// The major version of the API, which a manifest's `api` names.
@@ -295,12 +296,23 @@ api! {
     PanesStats = "panes.stats"(pane): PaneRef => PaneStats, needs "panes.read";
     /// Opens a terminal from one of the user's profiles.
     SessionsSpawn = "sessions.spawn"(profile, options): SessionsSpawn => PaneInfo, needs "sessions.spawn";
-    /// The sessions of the workspace.
+    /// The sessions there are, in every workspace that is open and on every machine,
+    /// each with the workspace it belongs to.
     SessionsList = "sessions.list"(): Nothing => Vec<SessionEntry>, needs "workspace.read";
     /// The workspace in use.
     WorkspaceCurrent = "workspace.current"(): Nothing => WorkspaceInfo, needs "workspace.read";
     /// The workspace's root folder, which `${workspace}` stands for, or null.
     WorkspaceRoot = "workspace.root"(): Nothing => Option<String>, needs "workspace.read";
+    /// The workspaces there are, in alphabetical order: which are open, which holds the
+    /// layout and which is in use.
+    WorkspaceList = "workspace.list"(): Nothing => Vec<WorkspaceListed>, needs "workspace.read";
+    /// The machines sessions can be on: this one first, then the Rex servers the user
+    /// added, connected or not, then the machines sessions reached over SSH or into WSL.
+    HostsList = "hosts.list"(): Nothing => Vec<HostEntry>, needs "workspace.read";
+    /// Shows a session of a Rex server in the window the user works in, as choosing it
+    /// in the title bar does: one of its sessions, or a new one. Refused while no
+    /// window of Lume has the keyboard.
+    HostsShow = "hosts.show"(host, session): HostsShow => (), needs "hosts.show";
     /// Changes the layout: opens, moves, splits or closes tabs and panes, as a layout
     /// intent says. What only the application may do is refused.
     LayoutApply = "layout.apply"(intent): LayoutApply => Value, needs "layout.write";
@@ -322,6 +334,12 @@ api! {
     PermissionsList = "permissions.list"(): Nothing => Vec<Grant>;
     /// Calls a service another plugin offers, as its manifest declares it.
     ServicesCall = "services.call"(plugin, name, args): ServicesCall => Value, needs "services.use";
+    /// Tells the plugins that listen for it with `services.onEvent` of one of the
+    /// events the manifest declares. Those that are not running miss it; of events sent
+    /// faster than a plugin hears them, the latest of each is kept.
+    ServicesNotify = "services.notify"(event, data): ServicesNotify => ();
+    /// Starts hearing the events of another plugin.
+    ServicesSubscribe = "services.subscribe"(plugin): ServicesSubscribe => (), needs "services.use", internal = true;
     /// Sends an event to the plugin's own open views: to one, by its instance, or to
     /// every open one of a view, by the view's name. A view hears it with
     /// `host.on(event, …)`; views that are not open miss it.

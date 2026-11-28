@@ -130,68 +130,70 @@ export function PanelHost({ panel, area }: { panel: Panel; area: SideArea }) {
 
   return (
     <section ref={element} className="panel" data-panel={panel.id} aria-label={titleOf(panel, def)}>
-      <header
-        className="panel-header"
-        onPointerDown={(event) => {
-          if (event.button !== 0 || (event.target as Element).closest("button")) return;
-          // The keyboard stays with the terminal while a panel is moved.
-          event.preventDefault();
-          held.current = {
-            pointerId: event.pointerId,
-            x: event.clientX,
-            y: event.clientY,
-            dragging: false,
-          };
-          event.currentTarget.setPointerCapture(event.pointerId);
-        }}
-        onPointerMove={(event) => {
-          const drag = held.current;
-          if (!drag || drag.pointerId !== event.pointerId) return;
-          if (!drag.dragging) {
-            const far = Math.hypot(event.clientX - drag.x, event.clientY - drag.y);
-            if (far < DRAG_START_PX) return;
-            drag.dragging = true;
-            event.currentTarget.dataset["dragging"] = "true";
-          }
-          const target = targetAt(event);
-          // Where the panel already is is no place to move it to.
-          app.panelDrag.getState().hold(panel.id, target === area ? null : target);
-        }}
-        onPointerUp={(event) => letGo(event, true)}
-        onPointerCancel={(event) => letGo(event, false)}
-      >
-        {def?.icon !== undefined && (
-          <span className="panel-icon">
-            <PluginIcon icon={def.icon} images={images} size={13} />
-          </span>
-        )}
-        <span className="panel-title">{titleOf(panel, def)}</span>
-        {dev && <DevBadge />}
-        {panel.content.type === "plugin_view" && (
+      {def?.header !== false && (
+        <header
+          className="panel-header"
+          onPointerDown={(event) => {
+            if (event.button !== 0 || (event.target as Element).closest("button")) return;
+            // The keyboard stays with the terminal while a panel is moved.
+            event.preventDefault();
+            held.current = {
+              pointerId: event.pointerId,
+              x: event.clientX,
+              y: event.clientY,
+              dragging: false,
+            };
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onPointerMove={(event) => {
+            const drag = held.current;
+            if (!drag || drag.pointerId !== event.pointerId) return;
+            if (!drag.dragging) {
+              const far = Math.hypot(event.clientX - drag.x, event.clientY - drag.y);
+              if (far < DRAG_START_PX) return;
+              drag.dragging = true;
+              event.currentTarget.dataset["dragging"] = "true";
+            }
+            const target = targetAt(event);
+            // Where the panel already is is no place to move it to.
+            app.panelDrag.getState().hold(panel.id, target === area ? null : target);
+          }}
+          onPointerUp={(event) => letGo(event, true)}
+          onPointerCancel={(event) => letGo(event, false)}
+        >
+          {def?.icon !== undefined && (
+            <span className="panel-icon">
+              <PluginIcon icon={def.icon} images={images} size={13} />
+            </span>
+          )}
+          <span className="panel-title">{titleOf(panel, def)}</span>
+          {dev && <DevBadge />}
+          {panel.content.type === "plugin_view" && (
+            <button
+              type="button"
+              className="control panel-button"
+              aria-label="Close this panel"
+              title="Close this panel"
+              tabIndex={-1}
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={closePanel}
+            >
+              <CloseIcon size={11} />
+            </button>
+          )}
           <button
             type="button"
             className="control panel-button"
-            aria-label="Close this panel"
-            title="Close this panel"
+            aria-label="Hide this side's panels"
+            title={`Hide this side's panels${hideHint}`}
             tabIndex={-1}
             onPointerDown={(event) => event.preventDefault()}
-            onClick={closePanel}
+            onClick={hide}
           >
-            <CloseIcon size={11} />
+            <CollapseIcon />
           </button>
-        )}
-        <button
-          type="button"
-          className="control panel-button"
-          aria-label="Hide this side's panels"
-          title={`Hide this side's panels${hideHint}`}
-          tabIndex={-1}
-          onPointerDown={(event) => event.preventDefault()}
-          onClick={hide}
-        >
-          <CollapseIcon />
-        </button>
-      </header>
+        </header>
+      )}
       <div className="panel-body">
         {panel.content.type === "tab_list" && <TabListPanel />}
         {panel.content.type === "plugin_view" &&

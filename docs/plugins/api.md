@@ -129,6 +129,32 @@ Needs the `fs.read` permission.
 
 Gives `number`.
 
+## lume.hosts
+
+### `lume.hosts.list()`
+
+The machines sessions can be on: this one first, then the Rex servers the user
+ added, connected or not, then the machines sessions reached over SSH or into WSL.
+
+Needs the `workspace.read` permission.
+
+Gives `HostEntry[]`.
+
+### `lume.hosts.show(host, session?)`
+
+Shows a session of a Rex server in the window the user works in, as choosing it
+ in the title bar does: one of its sessions, or a new one. Refused while no
+ window of Lume has the keyboard.
+
+Needs the `hosts.show` permission.
+
+| Argument | Type | |
+|---|---|---|
+| `host` | `string` | The Rex server, by its id from `hosts.list`. |
+| `session` | `string` | optional. One of its sessions, by its id; a new session if left out. |
+
+Gives `void`.
+
 ## lume.kv
 
 ### `lume.kv.get(key)`
@@ -483,6 +509,19 @@ Needs the `services.use` permission.
 
 Gives `Json`.
 
+### `lume.services.notify(event, data?)`
+
+Tells the plugins that listen for it with `services.onEvent` of one of the
+ events the manifest declares. Those that are not running miss it; of events sent
+ faster than a plugin hears them, the latest of each is kept.
+
+| Argument | Type | |
+|---|---|---|
+| `event` | `string` | The event, by a name the manifest declares under a service's `events`. |
+| `data` | `Json` | optional. What the event says. At most 64 KiB once written as JSON. |
+
+Gives `void`.
+
 ## lume.sessions
 
 ### `lume.sessions.spawn(profile?, options?)`
@@ -500,7 +539,8 @@ Gives `PaneInfo`.
 
 ### `lume.sessions.list()`
 
-The sessions of the workspace.
+The sessions there are, in every workspace that is open and on every machine,
+ each with the workspace it belongs to.
 
 Needs the `workspace.read` permission.
 
@@ -701,6 +741,15 @@ The workspace's root folder, which `${workspace}` stands for, or null.
 Needs the `workspace.read` permission.
 
 Gives `string \| null`.
+
+### `lume.workspace.list()`
+
+The workspaces there are, in alphabetical order: which are open, which holds the
+ layout and which is in use.
+
+Needs the `workspace.read` permission.
+
+Gives `WorkspaceListed[]`.
 
 ## Types
 
@@ -910,6 +959,49 @@ A permission the plugin holds.
 | `permission` | `string` |  |
 | `prompt` | `PromptWhen` |  |
 | `scope` | `string[]` | What it covers, for a kind that has a scope. |
+
+### `HostEntry`
+
+A machine sessions can be on: this one, a Rex server the user added, or a machine a
+session reached over SSH or into WSL.
+
+| Field | Type | |
+|---|---|---|
+| `id` | `string` | The host's id: `local` for this machine, a Rex server's id, or the machine's id as `sessions.list` and `machines.list` give it. |
+| `kind` | `HostKind` |  |
+| `label` | `string` | What to call it. |
+| `latencyMs` | `number` | optional. How long a message to it and back last took, in milliseconds, where it is measured. |
+| `sessions` | `HostSession[]` | optional. The sessions a Rex server keeps, as it last said; left out for other hosts. |
+| `state` | `HostState` |  |
+
+### `HostKind`
+
+How a host is reached.
+
+`"local" \| "rex" \| "ssh" \| "wsl"`
+
+### `HostSession`
+
+A session a server keeps.
+
+| Field | Type | |
+|---|---|---|
+| `id` | `string` | The session, by the id `hosts.show` takes. |
+| `name` | `string` |  |
+| `shown` | `boolean` | Whether the windows show it now. |
+
+### `HostState`
+
+Whether a host can be reached.
+
+`"connected" \| "connecting" \| "waiting" \| "failed" \| "idle"`
+
+### `HostsShow`
+
+| Field | Type | |
+|---|---|---|
+| `host` | `string` | The Rex server, by its id from `hosts.list`. |
+| `session` | `string` | optional. One of its sessions, by its id; a new session if left out. |
 
 ### `KvKey`
 
@@ -1254,6 +1346,19 @@ Something that can be done with a row of a list panel.
 | `name` | `string` | The service, by the name its manifest gives it. |
 | `plugin` | `string` | The plugin that offers the service, by the id its manifest gives it. |
 
+### `ServicesNotify`
+
+| Field | Type | |
+|---|---|---|
+| `data` | `Json` | optional. What the event says. At most 64 KiB once written as JSON. |
+| `event` | `string` | The event, by a name the manifest declares under a service's `events`. |
+
+### `ServicesSubscribe`
+
+| Field | Type | |
+|---|---|---|
+| `plugin` | `string` | The plugin whose events to hear, by the id its manifest gives it. |
+
 ### `SessionEntry`
 
 A session: a program running in a terminal.
@@ -1267,6 +1372,7 @@ A session: a program running in a terminal.
 | `program` | `string` |  |
 | `session` | `string` |  |
 | `title` | `string` | optional.  |
+| `workspace` | `string` | optional. The workspace whose tab shows it. Left out for a session no pane shows, and for those of a server's layout, which is no workspace of the application's. |
 
 ### `SessionReport`
 
@@ -1422,7 +1528,7 @@ What a status item's colour says.
 
 What the plugin can hear about.
 
-`"session" \| "workspace"`
+`"session" \| "workspace" \| "workspaces" \| "hosts"`
 
 ### `UiConfirm`
 
@@ -1495,6 +1601,18 @@ The workspace in use.
 | `root` | `string` | optional. Its root folder, which the user sets; null where none is set. |
 | `tabs` | `number` |  |
 | `windows` | `number` |  |
+
+### `WorkspaceListed`
+
+A workspace there is.
+
+| Field | Type | |
+|---|---|---|
+| `current` | `boolean` | Whether it is the workspace in use: the one of the tab on show in the window the user works in. |
+| `holds` | `boolean` | Whether its file holds the layout the windows show: it is closed with the windows. Others that are open are open beside it. |
+| `name` | `string` |  |
+| `open` | `boolean` | Whether its tabs are in the windows. |
+| `root` | `string` | optional. Its root folder, which the user sets; null where none is set. |
 
 ### `WriteMode`
 

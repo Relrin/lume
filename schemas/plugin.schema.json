@@ -794,6 +794,11 @@
             "null"
           ]
         },
+        "header": {
+          "default": true,
+          "description": "Whether Lume draws the panel's header, with its title and its buttons. A `frame`\npanel that draws its own may leave it out; it is then moved and closed from the\ncommand palette, and its dock area is still folded and resized as any other.",
+          "type": "boolean"
+        },
         "icon": {
           "default": null,
           "type": [
@@ -819,6 +824,17 @@
         },
         "title": {
           "type": "string"
+        },
+        "width": {
+          "default": null,
+          "description": "How wide the dock area is made, in logical pixels, when the panel is the first\none put in it; the user's own size wins from then on. At the bottom, its height.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
@@ -888,6 +904,14 @@
             "string",
             "null"
           ]
+        },
+        "events": {
+          "default": [],
+          "description": "The events the plugin sends with `services.notify`, by name, which plugins that\nuse the service hear with `services.onEvent`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "name": {
           "type": "string"
@@ -1453,6 +1477,25 @@
             }
           ]
         },
+        "hosts.show": {
+          "anyOf": [
+            {
+              "const": true
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "prompt": {
+                  "enum": [
+                    "once",
+                    "each"
+                  ]
+                }
+              },
+              "type": "object"
+            }
+          ]
+        },
         "layout.write": {
           "anyOf": [
             {
@@ -1538,6 +1581,9 @@
                   "type": "array"
                 }
               ]
+            },
+            "hosts.show": {
+              "const": true
             },
             "layout.write": {
               "const": true

@@ -35,7 +35,8 @@ that is not covered fails with the code `denied`.
 | `clipboard.read`        | none          | Reading the clipboard.                                                                                         |
 | `clipboard.write`       | none          | Putting text on the clipboard.                                                                                 |
 | `system.metrics`        | none          | Seeing how busy the processor, memory, graphics card and network are.                                          |
-| `services.use`          | plugin ids    | Calling the services those plugins offer.                                                                      |
+| `services.use`          | plugin ids    | Calling the services those plugins offer, and hearing their events.                                            |
+| `hosts.show`            | none          | Putting a session of one of the user's Rex servers on show, while a window of Lume has the keyboard.           |
 
 The [API reference](api.md) says which permission each call needs.
 
@@ -246,6 +247,7 @@ When installing, each permission is put in plain words:
 | `clipboard.write`       | Put text on the clipboard                                                                                                                                  |
 | `system.metrics`        | See how busy the processor, memory, graphics card and network are                                                                                          |
 | `services.use`          | Use what these plugins offer: (the ids)                                                                                                                    |
+| `hosts.show`            | Show a session of one of your Rex servers in the window you work in, when you choose it in the plugin                                                      |
 
 Three requests come with a warning, because they are close to trusting the plugin with everything:
 
@@ -463,6 +465,33 @@ const answer = await lume.services.call("acme.provider", "double", { n: 21 });
   something.
 - The call fails as `denied` without `services.use` over that plugin, and as `not_found` when the
   plugin is not installed, cannot be used, or declares no such service.
+
+### Events
+
+A service may also say when something changed, so that the plugins that use it need not ask over
+and over. The offering plugin names its events under the service, and sends them:
+
+```toml
+[[contributes.services]]
+name = "status"
+events = ["changed"]
+```
+
+```js
+await lume.services.notify("changed", { repositories: 3 });
+```
+
+A plugin with `services.use` over it listens:
+
+```js
+lume.services.onEvent("acme.provider", "changed", (data) => refresh(data));
+```
+
+- An event says 64 KiB of JSON at most. One the manifest does not declare fails as `invalid`.
+- Only plugins that are running hear it. No plugin is started to hear an event, and none is kept
+  for later: a plugin that starts asks for what it needs, then listens.
+- Of the events that come faster than a plugin hears them, the latest of each is kept.
+- Listening fails as `denied` without `services.use` over that plugin.
 
 ### When the dependency is bound to another install
 

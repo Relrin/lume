@@ -45,6 +45,8 @@ pub enum Kind {
     ClipboardWrite,
     SystemMetrics,
     ServicesUse,
+    /// Sessions of a Rex server put on show, as the user chooses them.
+    HostsShow,
 }
 
 /// What a kind's scope is made of.
@@ -63,7 +65,7 @@ pub enum ScopeKind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::FsRead,
         Self::FsWrite,
         Self::ProcessRun,
@@ -78,6 +80,7 @@ impl Kind {
         Self::ClipboardWrite,
         Self::SystemMetrics,
         Self::ServicesUse,
+        Self::HostsShow,
     ];
 
     /// The kind's name as a manifest writes it.
@@ -97,6 +100,7 @@ impl Kind {
             Self::ClipboardWrite => "clipboard.write",
             Self::SystemMetrics => "system.metrics",
             Self::ServicesUse => "services.use",
+            Self::HostsShow => "hosts.show",
         }
     }
 
@@ -658,6 +662,10 @@ pub fn describe(request: &Request) -> Description {
             "See how busy the processor, memory, graphics card and network are".to_owned()
         }
         Kind::ServicesUse => format!("Use what these plugins offer: {}", list()),
+        Kind::HostsShow => {
+            "Show a session of one of your Rex servers in the window you work in, when you              choose it in the plugin"
+                .to_owned()
+        }
     };
     let what = match request.prompt {
         Prompt::Once => what,

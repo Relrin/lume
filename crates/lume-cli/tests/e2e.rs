@@ -2367,6 +2367,36 @@ fn twenty_installed_plugins_that_do_not_run_are_not_read_before_the_first_output
 
 #[test]
 #[ignore = "needs a display and the built application; run with `cargo xtask e2e`"]
+fn a_plugin_hears_another_ones_events_the_workspaces_and_the_hosts() {
+    let home = home_with_plugins(&["announcer", "follower"]);
+    let app = App::start_in(home, false);
+    app.status_with_session();
+    let follower = app.until_plugin("test.follower", "the follower to start", |plugin| {
+        logged(plugin, "hosts local")
+    });
+    assert!(logged(&follower, "sessions in default"), "{follower}");
+
+    // Its events reach a plugin that listens, and one it does not declare is refused.
+    app.ctl(&["command", "test.announcer.announce", "{}"])
+        .ok("the announcement");
+    app.until_plugin("test.follower", "the event", |plugin| {
+        logged(plugin, "heard changed 1")
+    });
+    app.until_plugin("test.announcer", "the refusal", |plugin| {
+        logged(plugin, "undeclared refused: invalid")
+    });
+
+    // A workspace opened beside the first is heard of, as the one in use.
+    app.ctl(&["command", "lume.workspace.new", r#"{"name":"beside"}"#])
+        .ok("a new workspace");
+    app.until_plugin("test.follower", "the workspaces", |plugin| {
+        logged(plugin, "workspaces open beside,default current beside")
+    });
+    app.quit();
+}
+
+#[test]
+#[ignore = "needs a display and the built application; run with `cargo xtask e2e`"]
 fn a_plugin_uses_a_service_a_watch_a_running_program_and_a_panes_figures() {
     let home = home_with_plugins(&["provider", "worker"]);
     let app = App::start_in(home, false);

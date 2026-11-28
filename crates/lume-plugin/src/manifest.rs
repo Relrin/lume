@@ -42,6 +42,10 @@ const DESCRIPTION_MAX_CHARS: usize = 300;
 /// The longest a title, label or other short text a plugin shows may be.
 const LABEL_MAX_CHARS: usize = 64;
 
+/// The widths a panel can ask its dock area to have, as far as a dock area reaches.
+const PANEL_WIDTH_MIN_PX: u16 = 120;
+const PANEL_WIDTH_MAX_PX: u16 = 800;
+
 /// The kinds of session event a plugin can be started by.
 pub const SESSION_EVENTS: [&str; 12] = [
     "title",
@@ -631,6 +635,15 @@ pub struct Panel {
     /// comes first.
     #[serde(default)]
     pub order: Option<i32>,
+    /// Whether Lume draws the panel's header, with its title and its buttons. A `frame`
+    /// panel that draws its own may leave it out; it is then moved and closed from the
+    /// command palette, and its dock area is still folded and resized as any other.
+    #[serde(default = "yes")]
+    pub header: bool,
+    /// How wide the dock area is made, in logical pixels, when the panel is the first
+    /// one put in it; the user's own size wins from then on. At the bottom, its height.
+    #[serde(default)]
+    pub width: Option<u16>,
 }
 
 /// A view the plugin draws in a sandboxed frame, opened as the content of a pane.
@@ -729,6 +742,10 @@ pub struct Service {
     pub name: String,
     #[serde(default)]
     pub description: Option<String>,
+    /// The events the plugin sends with `services.notify`, by name, which plugins that
+    /// use the service hear with `services.onEvent`.
+    #[serde(default)]
+    pub events: Vec<String>,
 }
 
 /// Something wrong with a manifest, and where.
@@ -1671,6 +1688,18 @@ impl Contributes {
             if let Some(icon) = &panel.icon {
                 check_icon(p, &format!("{key}.icon"), icon, own);
             }
+            if !panel.header && panel.kind != "frame" {
+                p.say(format!(
+                    "{key}.header: only a `frame` panel can leave out its header"
+                ));
+            }
+            if let Some(width) = panel.width
+                && !(PANEL_WIDTH_MIN_PX..=PANEL_WIDTH_MAX_PX).contains(&width)
+            {
+                p.say(format!(
+                    "{key}.width: {width} is not between {PANEL_WIDTH_MIN_PX} and                      {PANEL_WIDTH_MAX_PX}"
+                ));
+            }
             p.placement(
                 &key,
                 &panel.placement(),
@@ -1761,6 +1790,8 @@ impl Contributes {
         }
 
         let mut seen = BTreeSet::new();
+        // An event is one plugin's, whichever of its services names it.
+        let mut events = BTreeSet::new();
         for (index, service) in self.services.iter().enumerate() {
             let key = format!("contributes.services[{index}]");
             p.name(&format!("{key}.name"), &service.name, &mut seen);
@@ -1771,6 +1802,9 @@ impl Contributes {
                     DESCRIPTION_MAX_CHARS,
                     true,
                 );
+            }
+            for (at, event) in service.events.iter().enumerate() {
+                p.name(&format!("{key}.events[{at}]"), event, &mut events);
             }
         }
 
@@ -2019,6 +2053,84 @@ api = "1"
             found.iter().any(|problem| problem.contains(what)),
             "expected a problem saying {what:?}, got {found:#?}"
         );
+    }
+
+    #[test]
+    fn a_frame_panel_may_leave_out_its_header_and_ask_for_a_width() {
+        let frame = |extra: &str, kind: &str| {
+            let entry = if kind == "frame" {
+                "entry = \"ui/side.html\"
+"
+            } else {
+                ""
+            };
+            format!(
+                "{MINIMAL}main = \"host.js\"
+
+[[contributes.panels]]
+id = \"side\"
+                 title = \"Side\"
+kind = \"{kind}\"
+area = \"left\"
+{entry}{extra}"
+            )
+        };
+        let manifest = Manifest::parse(&frame(
+            "header = false
+width = 346
+",
+            "frame",
+        ))
+        .unwrap();
+        let panel = &manifest.contributes.panels[0];
+        assert!(!panel.header);
+        assert_eq!(panel.width, Some(346));
+        let manifest = Manifest::parse(&frame("", "frame")).unwrap();
+        assert!(manifest.contributes.panels[0].header);
+        says(
+            &frame(
+                "header = false
+",
+                "list",
+            ),
+            "only a `frame` panel can leave out its header",
+        );
+        says(
+            &frame(
+                "width = 40
+",
+                "frame",
+            ),
+            "width: 40 is not between",
+        );
+    }
+
+    #[test]
+    fn a_services_events_are_named_once() {
+        let text = format!(
+            "{MINIMAL}main = \"host.js\"
+activation = [\"onService:sessions\"]
+
+             [[contributes.services]]
+name = \"sessions\"
+events = [\"changed\"]
+
+             [[contributes.services]]
+name = \"status\"
+events = [\"changed\"]
+"
+        );
+        says(&text, "`changed` is given twice");
+        let text = format!(
+            "{MINIMAL}main = \"host.js\"
+activation = [\"onService:sessions\"]
+
+             [[contributes.services]]
+name = \"sessions\"
+events = [\"changed\", \"Not a name\"]
+"
+        );
+        says(&text, "events[1]");
     }
 
     #[test]

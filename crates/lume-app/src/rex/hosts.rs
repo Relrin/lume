@@ -435,6 +435,11 @@ impl Hosts {
         revision
     }
 
+    /// What goes up whenever how a server stands changes, to wait on.
+    pub fn ticks(&self) -> watch::Receiver<u64> {
+        self.ticks.subscribe()
+    }
+
     /// Something about a server changed.
     fn touch(&self) {
         self.ticks

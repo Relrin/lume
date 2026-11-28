@@ -1,0 +1,18 @@
+# A plugin for the end-to-end tests: from its start it hears another plugin's events,
+# the workspaces there are and the hosts, and writes down what it heard.
+schema = 1
+id = "test.follower"
+name = "Follower"
+version = "1.0.0"
+description = "Hears what others announce."
+api = "1"
+main = "host.js"
+repository = "https://example.invalid/lume/test-follower"
+activation = ["onStartup"]
+
+[dependencies]
+"test.announcer" = "^1"
+
+[permissions]
+"workspace.read" = true
+"services.use" = ["test.announcer"]

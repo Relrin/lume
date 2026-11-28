@@ -476,10 +476,19 @@ pub struct Panes {
     /// Sessions whose panes leave the layout with the program left running, as those of
     /// a workspace that is closed while its programs are to be kept.
     pub(crate) kept_running: Mutex<HashSet<SessionKey>>,
+    /// Who is told when the workspaces there are, the open ones or the current one may
+    /// have changed.
+    workspaces_told: Mutex<Vec<Listener>>,
+    /// What the workspaces were last seen as: the one that holds the layout, the
+    /// current one and those open beside it. Told again only when it is different.
+    workspaces_seen: Mutex<Option<(String, String, Vec<String>)>>,
 }
 
 /// Something that is told of a pane, by its id.
 type PaneListener = Box<dyn Fn(PaneId) + Send + Sync>;
+
+/// Something that is told that a thing changed.
+type Listener = Box<dyn Fn() + Send + Sync>;
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -535,6 +544,8 @@ impl Panes {
             closed: Mutex::new(Vec::new()),
             open: Mutex::new(HashMap::new()),
             kept_running: Mutex::new(HashSet::new()),
+            workspaces_told: Mutex::new(Vec::new()),
+            workspaces_seen: Mutex::new(None),
         });
         panes.sync_tab_panel().await;
         (panes, opened.fresh)
@@ -1171,6 +1182,7 @@ impl Panes {
                     }
                     names_a_session = changes.iter().any(shows_a_session);
                     self.follow_current_workspace();
+                    self.workspaces_may_have_changed();
                 }
                 LayoutEvent::Reset(snapshot) => {
                     // Another workspace is on show. The windows it has are opened
@@ -1206,6 +1218,7 @@ impl Panes {
                             "workspace": snapshot.workspace,
                         }));
                     }
+                    self.workspaces_may_have_changed();
                 }
             }
             let now = Instant::now();
@@ -1225,6 +1238,39 @@ impl Panes {
     /// between two changes to the layout, and must not wait for anything.
     pub fn when_pane_closed(&self, told: impl Fn(PaneId) + Send + Sync + 'static) {
         lock(&self.closed).push(Box::new(told));
+    }
+
+    /// Has `told` called whenever the workspaces there are, the open ones or the current
+    /// one may have changed. It is called between two changes to the layout, and must
+    /// not wait for anything.
+    pub fn when_workspaces_changed(&self, told: impl Fn() + Send + Sync + 'static) {
+        lock(&self.workspaces_told).push(Box::new(told));
+    }
+
+    /// Tells those who listen that the workspaces changed, if which one holds the
+    /// layout, which one is current or which are open is not what it was.
+    pub(crate) fn workspaces_may_have_changed(&self) {
+        let layout = self.workspace();
+        let now = (
+            layout.name.clone(),
+            self.current_of(layout),
+            self.open_beside(),
+        );
+        {
+            let mut seen = lock(&self.workspaces_seen);
+            if seen.as_ref() == Some(&now) {
+                return;
+            }
+            *seen = Some(now);
+        }
+        self.workspaces_changed();
+    }
+
+    /// Tells those who listen that the workspaces changed.
+    pub(crate) fn workspaces_changed(&self) {
+        for told in lock(&self.workspaces_told).iter() {
+            told();
+        }
     }
 
     /// Does what one change to the layout calls for outside the layout.
@@ -1447,7 +1493,8 @@ impl Panes {
     }
 
     /// Shows a plugin's panel in a window: where it is, if the window has it, or else at
-    /// the end of `area`, the first time. The dock area it is in is opened.
+    /// the end of `area`, the first time. The dock area it is in is opened. A panel that
+    /// is the first one put in its area makes the area `width` wide, if it asks to.
     pub async fn show_plugin_panel(
         &self,
         window: WindowId,
@@ -1455,6 +1502,7 @@ impl Panes {
         plugin: &str,
         view: &str,
         area: Area,
+        width: Option<u16>,
     ) -> Result<(), CommandError> {
         let panel = PanelId::new(id)
             .map_err(|why| CommandError::bad_request(format!("`{id}` is not a panel id: {why}")))?;
@@ -1474,7 +1522,13 @@ impl Panes {
         let area = match have {
             Some(side) => side,
             None => {
+                let first = dock.area(area).panels.is_empty();
                 let index = u32::try_from(dock.area(area).panels.len()).unwrap_or(u32::MAX);
+                if let Some(size) = width.filter(|_| first) {
+                    self.layout
+                        .apply_core(Intent::PanelResize { window, area, size })
+                        .await?;
+                }
                 self.layout
                     .apply_core(Intent::PanelSet {
                         window,

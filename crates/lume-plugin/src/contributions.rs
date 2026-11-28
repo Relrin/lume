@@ -198,6 +198,11 @@ pub struct PanelDef {
     /// The page a `frame` panel shows, as a path in the package.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub entry: Option<String>,
+    /// Whether Lume draws the panel's header.
+    pub header: bool,
+    /// How wide its dock area is made when it is the first panel put there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u16>,
 }
 
 /// A view a plugin draws in a frame, which a pane can show.
@@ -1335,6 +1340,8 @@ fn panels(installs: &[Install<'_>], out: &mut Contributions) {
                 order: 0,
                 icon: names.icon(panel.icon.as_ref(), &out.images),
                 entry: panel.entry.clone(),
+                header: panel.header,
+                width: panel.width,
             };
             areas.entry(panel.area.clone()).or_default().push(placed(
                 &names,

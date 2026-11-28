@@ -1,0 +1,20 @@
+# A plugin for the end-to-end tests: it offers a service with an event, and sends the
+# event when its command is run.
+schema = 1
+id = "test.announcer"
+name = "Announcer"
+version = "1.0.0"
+description = "Says when something changed."
+api = "1"
+main = "host.js"
+repository = "https://example.invalid/lume/test-announcer"
+activation = ["onCommand:announce", "onService:count"]
+
+[[contributes.services]]
+name = "count"
+description = "How many times it announced."
+events = ["changed"]
+
+[[contributes.commands]]
+id = "announce"
+title = "Announce"

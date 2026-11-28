@@ -79,6 +79,21 @@ export interface LumeBase {
      * `workspace.read` permission.
      */
     onChange(listener: (workspace: WorkspaceInfo) => void): Disposable;
+    /**
+     * Hears when the workspaces there are change: one is added, removed or renamed,
+     * opened or closed, or another one is in use. The listener is given all of them, as
+     * `workspace.list` gives them. Needs the `workspace.read` permission.
+     */
+    onListChange(listener: (workspaces: WorkspaceListed[]) => void): Disposable;
+  };
+  readonly hosts: {
+    /**
+     * Hears when the hosts change: a Rex server is connected, lost or measured again,
+     * or a session begins or ends on one. The listener is given all of them, as
+     * `hosts.list` gives them; of changes that come faster than it hears them, only the
+     * latest is given. Needs the `workspace.read` permission.
+     */
+    onChange(listener: (hosts: HostEntry[]) => void): Disposable;
   };
   readonly fs: {
     /**
@@ -98,6 +113,13 @@ export interface LumeBase {
      * caller's arguments, or null, and what it returns is given back.
      */
     export(name: string, handler: (args: Json) => unknown): Disposable;
+    /**
+     * Hears one of the events another plugin sends with `lume.services.notify`, by the
+     * name its manifest declares under a service's `events`. The listener is given what
+     * the event says, or null. Needs `services.use` for that plugin. Only a running
+     * plugin hears events: none starts a plugin, and none is kept for later.
+     */
+    onEvent(plugin: string, event: string, listener: (data: Json) => void): Disposable;
   };
   readonly views: LumeViews;
   readonly settings: {

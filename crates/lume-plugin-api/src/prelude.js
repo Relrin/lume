@@ -34,6 +34,10 @@
   const timers = new Map();
   let nextTimer = 1;
   const listeners = new Map();
+  // Listeners for other plugins' events, by the plugin and the event.
+  const serviceEvents = new Map();
+  // The plugins whose events it has asked to hear.
+  const subscribedTo = new Set();
   const leaving = [];
 
   function text(value) {
@@ -217,6 +221,10 @@
     },
     workspace: {
       onChange: (listener) => listen("workspace", listener, true),
+      onListChange: (listener) => listen("workspaces", listener, true),
+    },
+    hosts: {
+      onChange: (listener) => listen("hosts", listener, true),
     },
     fs: {
       watch: watchPath,
@@ -227,6 +235,23 @@
         if (typeof handler !== "function") throw new TypeError("a service's handler is a function");
         services.set(String(name), handler);
         return freeze({ dispose: () => services.delete(String(name)) });
+      },
+      /** Hears one of the events another plugin sends with `services.notify`. */
+      onEvent(plugin, event, listener) {
+        if (typeof listener !== "function") throw new TypeError("a listener is a function");
+        const from = String(plugin);
+        const key = JSON.stringify([from, String(event)]);
+        if (!subscribedTo.has(from)) {
+          subscribedTo.add(from);
+          request("services.subscribe", { plugin: from }).catch((error) => log("error", [error]));
+        }
+        let set = serviceEvents.get(key);
+        if (!set) {
+          set = new Set();
+          serviceEvents.set(key, set);
+        }
+        set.add(listener);
+        return freeze({ dispose: () => set.delete(listener) });
       },
     },
     settings: {
@@ -345,6 +370,18 @@
             listener(freeze({ path: data.payload.path, kind: data.payload.kind }));
           } catch (error) {
             report(error);
+          }
+          return;
+        }
+        if (String(data.topic).startsWith("service:")) {
+          const set = serviceEvents.get(JSON.stringify([data.payload.plugin, data.payload.event]));
+          if (!set) return;
+          for (const listener of [...set]) {
+            try {
+              listener(data.payload.data ?? null);
+            } catch (error) {
+              report(error);
+            }
           }
           return;
         }

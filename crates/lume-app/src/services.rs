@@ -86,7 +86,14 @@ impl Services {
             _ => Area::Right,
         };
         self.panes
-            .show_plugin_panel(window, &panel.id, &panel.plugin, &panel.view, area)
+            .show_plugin_panel(
+                window,
+                &panel.id,
+                &panel.plugin,
+                &panel.view,
+                area,
+                panel.width,
+            )
             .await
     }
 

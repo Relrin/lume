@@ -199,6 +199,10 @@ export interface PanelDef {
   readonly icon?: IconRef;
   /** The page a `frame` panel shows, as a path in the plugin's package. */
   readonly entry?: string;
+  /** Whether Lume draws the panel's header (it does unless this is false); a `frame` panel may draw its own. */
+  readonly header?: boolean;
+  /** How wide its dock area is made when it is the first panel put there. */
+  readonly width?: number;
 }
 
 /** A view a plugin draws in a frame, which a pane can show. */

@@ -28,6 +28,7 @@
 mod asking;
 mod calls;
 mod elsewhere;
+mod hosts;
 #[cfg(test)]
 pub(crate) use elsewhere::tests as elsewhere_tests;
 mod linked;
@@ -181,6 +182,9 @@ struct Loaded {
     status: BTreeMap<(String, Option<String>), Value>,
     contexts: BTreeMap<String, bool>,
     topics: BTreeSet<Topic>,
+    /// The plugins whose events it listens for: by the install that sends them, the id
+    /// it named that plugin by.
+    hears: BTreeMap<String, String>,
     log: VecDeque<String>,
     rate: LogRate,
     /// The settings it was last told of.
@@ -322,6 +326,10 @@ pub struct Plugins {
     linked: linked::Linked,
     /// The workspace plugins were last told of.
     told_workspace: Mutex<Option<Value>>,
+    /// The workspaces plugins were last told there are.
+    told_workspaces: Mutex<Option<Value>>,
+    /// The hosts plugins were last told there are.
+    told_hosts: Mutex<Option<Value>>,
     /// Packages the settings window is installing, waiting for the user's word.
     waiting: manage::Waiting,
     /// What this run has found of the packages it hashed, so one is hashed again only
@@ -430,6 +438,8 @@ impl Plugins {
             views: views::Views::default(),
             linked: linked::Linked::default(),
             told_workspace: Mutex::new(None),
+            told_workspaces: Mutex::new(None),
+            told_hosts: Mutex::new(None),
             waiting: manage::Waiting::default(),
             seen: Arc::new(Seen::default()),
             kv: Mutex::new(HashMap::new()),
@@ -476,6 +486,15 @@ impl Plugins {
                 host.pane_gone(&pane.to_string());
             }
         });
+        // Which workspaces are open, and what sessions are on, goes with the layout.
+        let host = Arc::downgrade(self);
+        services.panes.when_workspaces_changed(move || {
+            if let Some(host) = host.upgrade() {
+                host.tell_workspaces();
+                host.tell_workspace();
+                host.tell_hosts();
+            }
+        });
         let this = Arc::clone(self);
         self.state.runtime().spawn(async move {
             let began = Instant::now();
@@ -511,6 +530,7 @@ impl Plugins {
                 }
             });
             tokio::spawn(Arc::clone(&this).follow_sessions());
+            tokio::spawn(Arc::clone(&this).follow_hosts());
             tokio::spawn(Arc::clone(&this).look_for_idle());
         });
     }
@@ -749,6 +769,7 @@ impl Plugins {
                         status: BTreeMap::new(),
                         contexts: BTreeMap::new(),
                         topics: BTreeSet::new(),
+                        hears: BTreeMap::new(),
                         log: VecDeque::new(),
                         rate: LogRate {
                             second: Instant::now(),
@@ -2031,6 +2052,7 @@ impl Plugins {
             }
         }
         self.tell_workspace();
+        self.tell_workspaces();
     }
 
     /// Tells plugins that listen for it when the workspace in use, or its root folder,
@@ -2484,6 +2506,7 @@ impl Plugins {
                     running.plugin.stop();
                     loaded.running = None;
                     loaded.topics.clear();
+                    loaded.hears.clear();
                     stopped.push(local.clone());
                 }
             }

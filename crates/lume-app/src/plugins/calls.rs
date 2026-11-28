@@ -6,14 +6,15 @@
 //! permission with a scope (a plugin's services) is matched against it here, and the
 //! outcome written to the audit log.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use lume_layout::{Dir, Intent, NewContent, PaneContent, PaneId, SpawnRequest, UNITS};
+use lume_layout::{Dir, Intent, NewContent, PaneContent, PaneId, SpawnRequest, UNITS, Workspace};
 use lume_plugin::broker::grant_of;
 use lume_plugin::permissions::{Kind, Prompt};
 use lume_plugin_api::types::{
-    Grant, NoticeLevel, PaneInfo, PromptWhen, ServicesCall, SessionEntry, SessionsSpawn,
-    SpawnPlace, UiToast, WorkspaceInfo,
+    Grant, NoticeLevel, PaneInfo, PromptWhen, ServicesCall, ServicesNotify, SessionEntry,
+    SessionsSpawn, SpawnPlace, UiToast, WorkspaceInfo, WorkspaceListed,
 };
 use lume_plugin_api::{ApiError, Call, ErrorCode};
 use lume_proto::app::{AppReplyBody, PageRequestBody};
@@ -41,7 +42,7 @@ const TOAST_MAX: usize = 300;
 const PICTURE_IMAGE: &str = "image:";
 
 /// A failure of the application's own, as a plugin's code is told it.
-fn from_command(error: CommandError) -> ApiError {
+pub(super) fn from_command(error: CommandError) -> ApiError {
     let code = match error.code.as_ref() {
         "not_found" => ErrorCode::NotFound,
         "bad_request" => ErrorCode::Invalid,
@@ -112,6 +113,12 @@ impl Plugins {
             }
             Call::WorkspaceCurrent(_) => value_of(&self.workspace_info()?),
             Call::WorkspaceRoot(_) => Ok(json!(self.config.current().workspace.root.clone())),
+            Call::WorkspaceList(_) => value_of(&self.workspace_list()?),
+            Call::HostsList(_) => value_of(&self.hosts_list()),
+            Call::HostsShow(asked) => {
+                self.show_host(local, asked).await?;
+                Ok(Value::Null)
+            }
             Call::LayoutApply(apply) => {
                 let mut intent: Intent = serde_json::from_value(apply.intent)
                     .map_err(|error| api_error(ErrorCode::Invalid, error.to_string()))?;
@@ -132,6 +139,14 @@ impl Plugins {
             }
             Call::PermissionsList(_) => value_of(&self.grants_list(local)),
             Call::ServicesCall(asked) => self.call_service(local, asked).await,
+            Call::ServicesNotify(told) => {
+                self.notify_service_event(local, told)?;
+                Ok(Value::Null)
+            }
+            Call::ServicesSubscribe(asked) => {
+                self.subscribe_service_events(local, &asked.plugin)?;
+                Ok(Value::Null)
+            }
             other => self.serve_system(local, other).await,
         }
     }
@@ -503,6 +518,7 @@ impl Plugins {
         })
         .await
         .map_err(|error| api_error(ErrorCode::Failed, error.to_string()))?;
+        let belongs = workspaces_of_panes(&services.panes.workspace());
         let entries: Vec<SessionEntry> = listed
             .into_iter()
             .zip(folders)
@@ -521,9 +537,11 @@ impl Plugins {
                         .or_else(|| state.as_ref().and_then(|state| state.cwd.clone()));
                     machine.place(key.session, reported.as_deref())
                 });
+                let pane = services.panes.pane_of(&key);
                 SessionEntry {
                     session: listed.info.id.to_string(),
-                    pane: services.panes.pane_of(&key).map(|pane| pane.to_string()),
+                    workspace: pane.and_then(|pane| belongs.get(&pane).cloned()),
+                    pane: pane.map(|pane| pane.to_string()),
                     program: listed.info.program,
                     title: listed
                         .info
@@ -536,6 +554,22 @@ impl Plugins {
             })
             .collect();
         value_of(&entries)
+    }
+
+    /// The workspaces there are, as plugins are given them.
+    pub(super) fn workspace_list(&self) -> Result<Vec<WorkspaceListed>, ApiError> {
+        let services = self.services_or_fail()?;
+        let (current, workspaces) = services.panes.workspaces().map_err(from_command)?;
+        Ok(workspaces
+            .into_iter()
+            .map(|entry| WorkspaceListed {
+                current: entry.name == current,
+                name: entry.name,
+                root: entry.root,
+                open: entry.open,
+                holds: entry.holds,
+            })
+            .collect())
     }
 
     /// What a session said its folder is, with what it runs, for the folder to be looked
@@ -766,6 +800,111 @@ impl Plugins {
     }
 }
 
+/// How much one event a plugin sends to others may say, written as JSON.
+const SERVICE_EVENT_MAX: usize = 64 * 1024;
+
+impl Plugins {
+    /// Starts a plugin hearing the events another sends, if it may use what that one
+    /// offers. The other need not be running.
+    fn subscribe_service_events(&self, local: &str, plugin: &str) -> Result<(), ApiError> {
+        let mut inner = self.inner();
+        let loaded = inner
+            .loaded
+            .get_mut(local)
+            .ok_or_else(|| api_error(ErrorCode::Failed, format!("{local} is not loaded")))?;
+        let covered = grant_of(&loaded.grants, Kind::ServicesUse)
+            .is_some_and(|grant| grant.scope.iter().any(|scoped| scoped == plugin));
+        if !covered {
+            drop(inner);
+            self.broker
+                .record(local, Kind::ServicesUse, Some(plugin), false);
+            return Err(api_error(
+                ErrorCode::Denied,
+                format!("{local} has no permission to use what {plugin} offers"),
+            ));
+        }
+        let entry = &loaded.installed.entry;
+        let bound = entry
+            .services
+            .get(plugin)
+            .or_else(|| entry.bindings.get(plugin))
+            .cloned()
+            .unwrap_or_else(|| plugin.to_owned());
+        loaded.hears.insert(bound, plugin.to_owned());
+        Ok(())
+    }
+
+    /// Sends one of a plugin's events to the running plugins that listen for it. Of
+    /// events that come faster than one is heard, the latest of each is kept.
+    fn notify_service_event(&self, local: &str, told: ServicesNotify) -> Result<(), ApiError> {
+        let data = told.data.unwrap_or(Value::Null);
+        let size = serde_json::to_vec(&data).map_or(usize::MAX, |written| written.len());
+        if size > SERVICE_EVENT_MAX {
+            return Err(api_error(
+                ErrorCode::TooLarge,
+                "an event says 64 KiB at most, written as JSON",
+            ));
+        }
+        let inner = self.inner();
+        let declared = inner
+            .loaded
+            .get(local)
+            .and_then(|loaded| loaded.manifest())
+            .is_some_and(|manifest| {
+                manifest
+                    .contributes
+                    .services
+                    .iter()
+                    .any(|service| service.events.contains(&told.event))
+            });
+        if !declared {
+            return Err(api_error(
+                ErrorCode::Invalid,
+                format!(
+                    "{local} declares no event called {} under a service's `events`",
+                    told.event
+                ),
+            ));
+        }
+        let listening: Vec<(Arc<lume_plugin_runtime::Plugin>, String)> = inner
+            .loaded
+            .values()
+            .filter_map(|loaded| {
+                let named = loaded.hears.get(local)?;
+                let running = loaded.running.as_ref()?;
+                Some((Arc::clone(&running.plugin), named.clone()))
+            })
+            .collect();
+        drop(inner);
+        for (plugin, named) in listening {
+            let payload = json!({ "plugin": named, "event": told.event, "data": data });
+            plugin.latest(&format!("service:{named}:{}", told.event), payload);
+        }
+        Ok(())
+    }
+}
+
+/// The workspace each pane of `layout` belongs to: that of its tab, or the one whose
+/// file holds the layout. A server's layout is no workspace's.
+fn workspaces_of_panes(layout: &Workspace) -> HashMap<PaneId, String> {
+    let mut belongs = HashMap::new();
+    if layout.backend.is_some() {
+        return belongs;
+    }
+    for window in &layout.windows {
+        for tab in &window.centre.tabs {
+            let name = tab.workspace.as_ref().unwrap_or(&layout.name);
+            for pane in tab.root.pane_ids() {
+                belongs.insert(pane, name.clone());
+            }
+        }
+        for floating in &window.floating {
+            belongs.insert(floating.pane.id, layout.name.clone());
+        }
+    }
+    belongs
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use std::path::Path;
@@ -982,6 +1121,53 @@ pub(super) mod tests {
         assert_eq!(stats(&key).await.unwrap_err().code, ErrorCode::Unavailable);
         assert!(stats(&own).await.unwrap()["processes"].as_u64() >= Some(1));
         assert_eq!(other.asked.load(std::sync::atomic::Ordering::Relaxed), 0);
+        services.state.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn sessions_and_workspaces_are_listed_with_the_workspace_each_belongs_to() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = TempDir::new("plugin-workspaces");
+        let (services, key) = running(&dir).await;
+        let told = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&told);
+        services.panes.when_workspaces_changed(move || {
+            counted.fetch_add(1, Ordering::Relaxed);
+        });
+        let listed: Vec<SessionEntry> =
+            serde_json::from_value(services.plugins.session_list().await.unwrap()).unwrap();
+        let own = listed
+            .iter()
+            .find(|entry| entry.session == key.session.to_string())
+            .unwrap();
+        assert_eq!(own.workspace.as_deref(), Some(WORKSPACE_NAME));
+
+        // Another one opened beside it is the one in use; the first still holds the
+        // layout, and is open.
+        services
+            .panes
+            .switch("play", crate::workspaces::Find::New)
+            .await
+            .unwrap();
+        let workspaces = services.plugins.workspace_list().unwrap();
+        let named = |name: &str| workspaces.iter().find(|entry| entry.name == name).unwrap();
+        assert!(named("play").open && named("play").current && !named("play").holds);
+        let first = named(WORKSPACE_NAME);
+        assert!(first.open && first.holds && !first.current);
+        assert!(told.load(Ordering::Relaxed) > 0);
+
+        // Each pane belongs to the workspace of its tab.
+        let layout = services.panes.workspace();
+        let belongs = workspaces_of_panes(&layout);
+        let pane = services.panes.pane_of(&key).unwrap();
+        assert_eq!(belongs.get(&pane).map(String::as_str), Some(WORKSPACE_NAME));
+        assert!(belongs.values().any(|name| name == "play"));
+
+        // This machine is the first host, and the only one with nothing else set up.
+        let hosts = services.plugins.hosts_list();
+        assert_eq!(hosts[0].id, "local");
+        assert_eq!(hosts.len(), 1);
         services.state.shutdown().await;
     }
 }

@@ -277,6 +277,105 @@ export interface Grant {
   scope: string[];
 }
 
+/**
+ * A machine sessions can be on: this one, a Rex server the user added, or a machine a
+ * session reached over SSH or into WSL.
+ */
+export interface HostEntry {
+  /**
+   * The host's id: `local` for this machine, a Rex server's id, or the machine's id
+   * as `sessions.list` and `machines.list` give it.
+   */
+  id: string;
+  kind: HostKind;
+  /**
+   * What to call it.
+   */
+  label: string;
+  /**
+   * How long a message to it and back last took, in milliseconds, where it is
+   * measured.
+   */
+  latencyMs?: number;
+  /**
+   * The sessions a Rex server keeps, as it last said; left out for other hosts.
+   */
+  sessions?: HostSession[];
+  state: HostState;
+}
+
+/**
+ * How a host is reached.
+ */
+export type HostKind =
+  /**
+   * This machine.
+   */
+  | "local"
+  /**
+   * A Rex server.
+   */
+  | "rex"
+  /**
+   * The SSH client.
+   */
+  | "ssh"
+  /**
+   * A Linux distribution of this Windows machine.
+   */
+  | "wsl";
+
+/**
+ * A session a server keeps.
+ */
+export interface HostSession {
+  /**
+   * The session, by the id `hosts.show` takes.
+   */
+  id: string;
+  name: string;
+  /**
+   * Whether the windows show it now.
+   */
+  shown: boolean;
+}
+
+/**
+ * Whether a host can be reached.
+ */
+export type HostState =
+  /**
+   * It is there and answering.
+   */
+  | "connected"
+  /**
+   * It is being reached.
+   */
+  | "connecting"
+  /**
+   * It was lost, and is reached again in a while.
+   */
+  | "waiting"
+  /**
+   * It could not be reached, and is not tried again until the user asks.
+   */
+  | "failed"
+  /**
+   * Nothing is connected to it, and nothing has asked to be.
+   */
+  | "idle";
+
+export interface HostsShow {
+  /**
+   * The Rex server, by its id from `hosts.list`.
+   */
+  host: string;
+  /**
+   * One of its sessions, by its id; a new session if left out.
+   */
+  session?: string;
+}
+
 export interface KvKey {
   key: string;
 }
@@ -754,6 +853,24 @@ export interface ServicesCall {
   plugin: string;
 }
 
+export interface ServicesNotify {
+  /**
+   * What the event says. At most 64 KiB once written as JSON.
+   */
+  data?: Json;
+  /**
+   * The event, by a name the manifest declares under a service's `events`.
+   */
+  event: string;
+}
+
+export interface ServicesSubscribe {
+  /**
+   * The plugin whose events to hear, by the id its manifest gives it.
+   */
+  plugin: string;
+}
+
 /**
  * A session: a program running in a terminal.
  */
@@ -778,6 +895,11 @@ export interface SessionEntry {
   program: string;
   session: string;
   title?: string;
+  /**
+   * The workspace whose tab shows it. Left out for a session no pane shows, and for
+   * those of a server's layout, which is no workspace of the application's.
+   */
+  workspace?: string;
 }
 
 /**
@@ -1022,7 +1144,17 @@ export type Topic =
   /**
    * The workspace in use: another one, or its root folder changed.
    */
-  | "workspace";
+  | "workspace"
+  /**
+   * The workspaces there are: one added, removed or renamed, opened or closed, or
+   * another one current.
+   */
+  | "workspaces"
+  /**
+   * The machines sessions are on: a server connected, lost or reached faster, a
+   * session begun or ended on one.
+   */
+  | "hosts";
 
 export interface UiConfirm {
   /**
@@ -1139,6 +1271,31 @@ export interface WorkspaceInfo {
 }
 
 /**
+ * A workspace there is.
+ */
+export interface WorkspaceListed {
+  /**
+   * Whether it is the workspace in use: the one of the tab on show in the window the
+   * user works in.
+   */
+  current: boolean;
+  /**
+   * Whether its file holds the layout the windows show: it is closed with the
+   * windows. Others that are open are open beside it.
+   */
+  holds: boolean;
+  name: string;
+  /**
+   * Whether its tabs are in the windows.
+   */
+  open: boolean;
+  /**
+   * Its root folder, which the user sets; null where none is set.
+   */
+  root?: string;
+}
+
+/**
  * How a file is written: in place of what it held, after it, or only where there is
  * no such file yet.
  */
@@ -1215,6 +1372,21 @@ export interface LumeBase {
      * `workspace.read` permission.
      */
     onChange(listener: (workspace: WorkspaceInfo) => void): Disposable;
+    /**
+     * Hears when the workspaces there are change: one is added, removed or renamed,
+     * opened or closed, or another one is in use. The listener is given all of them, as
+     * `workspace.list` gives them. Needs the `workspace.read` permission.
+     */
+    onListChange(listener: (workspaces: WorkspaceListed[]) => void): Disposable;
+  };
+  readonly hosts: {
+    /**
+     * Hears when the hosts change: a Rex server is connected, lost or measured again,
+     * or a session begins or ends on one. The listener is given all of them, as
+     * `hosts.list` gives them; of changes that come faster than it hears them, only the
+     * latest is given. Needs the `workspace.read` permission.
+     */
+    onChange(listener: (hosts: HostEntry[]) => void): Disposable;
   };
   readonly fs: {
     /**
@@ -1234,6 +1406,13 @@ export interface LumeBase {
      * caller's arguments, or null, and what it returns is given back.
      */
     export(name: string, handler: (args: Json) => unknown): Disposable;
+    /**
+     * Hears one of the events another plugin sends with `lume.services.notify`, by the
+     * name its manifest declares under a service's `events`. The listener is given what
+     * the event says, or null. Needs `services.use` for that plugin. Only a running
+     * plugin hears events: none starts a plugin, and none is kept for later.
+     */
+    onEvent(plugin: string, event: string, listener: (data: Json) => void): Disposable;
   };
   readonly views: LumeViews;
   readonly settings: {
@@ -1327,6 +1506,23 @@ export interface LumeCalls {
      * Needs the `fs.read` permission.
      */
     openStream(path: string): Promise<number>;
+  };
+  readonly hosts: {
+    /**
+     * The machines sessions can be on: this one first, then the Rex servers the user
+     *  added, connected or not, then the machines sessions reached over SSH or into WSL.
+     *
+     * Needs the `workspace.read` permission.
+     */
+    list(): Promise<HostEntry[]>;
+    /**
+     * Shows a session of a Rex server in the window the user works in, as choosing it
+     *  in the title bar does: one of its sessions, or a new one. Refused while no
+     *  window of Lume has the keyboard.
+     *
+     * Needs the `hosts.show` permission.
+     */
+    show(host: string, session?: string): Promise<void>;
   };
   readonly kv: {
     /**
@@ -1516,6 +1712,12 @@ export interface LumeCalls {
      * Needs the `services.use` permission.
      */
     call(plugin: string, name: string, args?: Json): Promise<Json>;
+    /**
+     * Tells the plugins that listen for it with `services.onEvent` of one of the
+     *  events the manifest declares. Those that are not running miss it; of events sent
+     *  faster than a plugin hears them, the latest of each is kept.
+     */
+    notify(event: string, data?: Json): Promise<void>;
   };
   readonly sessions: {
     /**
@@ -1525,7 +1727,8 @@ export interface LumeCalls {
      */
     spawn(profile?: string, options?: SessionSpawnOptions): Promise<PaneInfo>;
     /**
-     * The sessions of the workspace.
+     * The sessions there are, in every workspace that is open and on every machine,
+     *  each with the workspace it belongs to.
      *
      * Needs the `workspace.read` permission.
      */
@@ -1624,6 +1827,13 @@ export interface LumeCalls {
      * Needs the `workspace.read` permission.
      */
     root(): Promise<string | null>;
+    /**
+     * The workspaces there are, in alphabetical order: which are open, which holds the
+     *  layout and which is in use.
+     *
+     * Needs the `workspace.read` permission.
+     */
+    list(): Promise<WorkspaceListed[]>;
   };
 }
 

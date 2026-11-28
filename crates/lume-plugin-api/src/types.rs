@@ -313,6 +313,12 @@ pub enum Topic {
     Session,
     /// The workspace in use: another one, or its root folder changed.
     Workspace,
+    /// The workspaces there are: one added, removed or renamed, opened or closed, or
+    /// another one current.
+    Workspaces,
+    /// The machines sessions are on: a server connected, lost or reached faster, a
+    /// session begun or ended on one.
+    Hosts,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, JsonSchema)]
@@ -779,6 +785,10 @@ pub struct SessionEntry {
     pub place: Option<Place>,
     /// Whether its program has ended.
     pub exited: bool,
+    /// The workspace whose tab shows it. Left out for a session no pane shows, and for
+    /// those of a server's layout, which is no workspace of the application's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
 }
 
 /// Where a session is that is not on this machine.
@@ -849,6 +859,119 @@ pub struct WorkspaceInfo {
     pub windows: u32,
     pub tabs: u32,
     pub panes: u32,
+}
+
+/// A workspace there is.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct WorkspaceListed {
+    pub name: String,
+    /// Its root folder, which the user sets; null where none is set.
+    pub root: Option<String>,
+    /// Whether its tabs are in the windows.
+    pub open: bool,
+    /// Whether its file holds the layout the windows show: it is closed with the
+    /// windows. Others that are open are open beside it.
+    pub holds: bool,
+    /// Whether it is the workspace in use: the one of the tab on show in the window the
+    /// user works in.
+    pub current: bool,
+}
+
+/// How a host is reached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum HostKind {
+    /// This machine.
+    Local,
+    /// A Rex server.
+    Rex,
+    /// The SSH client.
+    Ssh,
+    /// A Linux distribution of this Windows machine.
+    Wsl,
+}
+
+/// Whether a host can be reached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum HostState {
+    /// It is there and answering.
+    Connected,
+    /// It is being reached.
+    Connecting,
+    /// It was lost, and is reached again in a while.
+    Waiting,
+    /// It could not be reached, and is not tried again until the user asks.
+    Failed,
+    /// Nothing is connected to it, and nothing has asked to be.
+    Idle,
+}
+
+/// A session a server keeps.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct HostSession {
+    /// The session, by the id `hosts.show` takes.
+    pub id: String,
+    pub name: String,
+    /// Whether the windows show it now.
+    pub shown: bool,
+}
+
+/// A machine sessions can be on: this one, a Rex server the user added, or a machine a
+/// session reached over SSH or into WSL.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HostEntry {
+    /// The host's id: `local` for this machine, a Rex server's id, or the machine's id
+    /// as `sessions.list` and `machines.list` give it.
+    pub id: String,
+    /// What to call it.
+    pub label: String,
+    pub kind: HostKind,
+    pub state: HostState,
+    /// How long a message to it and back last took, in milliseconds, where it is
+    /// measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency_ms: Option<u32>,
+    /// The sessions a Rex server keeps, as it last said; left out for other hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sessions: Option<Vec<HostSession>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HostsShow {
+    /// The Rex server, by its id from `hosts.list`.
+    pub host: String,
+    /// One of its sessions, by its id; a new session if left out.
+    #[serde(default)]
+    pub session: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ServicesNotify {
+    /// The event, by a name the manifest declares under a service's `events`.
+    pub event: String,
+    /// What the event says. At most 64 KiB once written as JSON.
+    #[serde(default)]
+    pub data: Option<Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ServicesSubscribe {
+    /// The plugin whose events to hear, by the id its manifest gives it.
+    pub plugin: String,
+}
+
+/// An event a plugin sent with `services.notify`, as another one hears it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ServiceEvent {
+    /// The plugin that sent it.
+    pub plugin: String,
+    pub event: String,
+    pub data: Value,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, JsonSchema)]
