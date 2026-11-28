@@ -590,6 +590,14 @@ export interface PaneStats {
   processes: number;
 }
 
+/**
+ * A pane of the windows, with the workspace its tab belongs to.
+ */
+export interface PaneWorkspace {
+  pane: string;
+  workspace: string;
+}
+
 export interface PaneWrite {
   pane: string;
   /**
@@ -909,6 +917,11 @@ export interface SessionEntry {
   place?: Place;
   program: string;
   session: string;
+  /**
+   * How its program last said its work stands, where it says (with the terminal's
+   * status report). Left out once the program took it back, and after it ended.
+   */
+  status?: SessionStatus;
   title?: string;
   /**
    * The workspace whose tab shows it. Left out for a session no pane shows, and for
@@ -970,6 +983,31 @@ export interface SessionSpawnOptions {
    */
   program?: string;
 }
+
+/**
+ * How a program in a terminal said its work stands: its root status record.
+ */
+export interface SessionStatus {
+  /**
+   * What a blocked program waits for.
+   */
+  kind?: SessionStatusKind;
+  /**
+   * When it came to this state, in milliseconds since 1970 (UTC).
+   */
+  since: number;
+  state: SessionStatusState;
+}
+
+/**
+ * What a blocked program waits for.
+ */
+export type SessionStatusKind = "permission" | "question" | "auth";
+
+/**
+ * Where a program's work is.
+ */
+export type SessionStatusState = "idle" | "working" | "error" | "done" | "blocked";
 
 export interface SessionsSpawn {
   options?: SessionSpawnOptions;
@@ -1867,6 +1905,13 @@ export interface LumeCalls {
      * Needs the `workspace.read` permission.
      */
     list(): Promise<WorkspaceListed[]>;
+    /**
+     * Every pane of the windows, terminal or not, with the workspace its tab belongs
+     *  to. Those of a server's layout are no workspace's, and are left out.
+     *
+     * Needs the `workspace.read` permission.
+     */
+    panes(): Promise<PaneWorkspace[]>;
   };
 }
 

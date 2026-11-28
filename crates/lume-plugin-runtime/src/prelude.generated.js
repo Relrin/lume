@@ -404,6 +404,7 @@
     current: () => request("workspace.current", {}),
     root: () => request("workspace.root", {}),
     list: () => request("workspace.list", {}),
+    panes: () => request("workspace.panes", {}),
   });
 
   function freezeAll(value) {

@@ -35,7 +35,8 @@ use types::{
     ViewInstance, ViewsInstances, ViewsPost, WorkspaceInfo,
 };
 use types::{
-    FocusedPane, HostEntry, HostsShow, ServicesNotify, ServicesSubscribe, WorkspaceListed,
+    FocusedPane, HostEntry, HostsShow, PaneWorkspace, ServicesNotify, ServicesSubscribe,
+    WorkspaceListed,
 };
 use types::{OpenedView, StreamGrant, StreamRevoke, UiOpenView};
 
@@ -311,6 +312,9 @@ api! {
     /// The pane that has the keyboard in the window the user works in, with the
     /// workspace its tab belongs to and the session it shows, or null.
     PanesFocused = "panes.focused"(): Nothing => Option<FocusedPane>, needs "workspace.read";
+    /// Every pane of the windows, terminal or not, with the workspace its tab belongs
+    /// to. Those of a server's layout are no workspace's, and are left out.
+    WorkspacePanes = "workspace.panes"(): Nothing => Vec<PaneWorkspace>, needs "workspace.read";
     /// The machines sessions can be on: this one first, then the Rex servers the user
     /// added, connected or not, then the machines sessions reached over SSH or into WSL.
     HostsList = "hosts.list"(): Nothing => Vec<HostEntry>, needs "workspace.read";

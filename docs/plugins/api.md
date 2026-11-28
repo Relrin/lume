@@ -760,6 +760,15 @@ Needs the `workspace.read` permission.
 
 Gives `WorkspaceListed[]`.
 
+### `lume.workspace.panes()`
+
+Every pane of the windows, terminal or not, with the workspace its tab belongs
+ to. Those of a server's layout are no workspace's, and are left out.
+
+Needs the `workspace.read` permission.
+
+Gives `PaneWorkspace[]`.
+
 ## Types
 
 ### `CardRow`
@@ -1180,6 +1189,15 @@ What the programs of a pane use: the one it started and everything it started.
 | `memory` | `number` | Memory in use, in bytes. |
 | `processes` | `number` |  |
 
+### `PaneWorkspace`
+
+A pane of the windows, with the workspace its tab belongs to.
+
+| Field | Type | |
+|---|---|---|
+| `pane` | `string` |  |
+| `workspace` | `string` |  |
+
 ### `PaneWrite`
 
 | Field | Type | |
@@ -1390,6 +1408,7 @@ A session: a program running in a terminal.
 | `place` | `Place` | optional. Where it is, if that is another machine that plugins can run programs on. |
 | `program` | `string` |  |
 | `session` | `string` |  |
+| `status` | `SessionStatus` | optional. How its program last said its work stands, where it says (with the terminal's status report). Left out once the program took it back, and after it ended. |
 | `title` | `string` | optional.  |
 | `workspace` | `string` | optional. The workspace whose tab shows it. Left out for a session no pane shows, and for those of a server's layout, which is no workspace of the application's. |
 
@@ -1414,6 +1433,28 @@ Something a session reported, as a plugin hears it.
 | `pane` | `string` | optional. The pane it opens beside, for `right` and `down`: the pane that has the keyboard if left out. |
 | `place` | `SpawnPlace` | optional.  |
 | `program` | `string` | optional. A program to run in it in place of the profile's shell, by its name alone, as `claude`. The plugin needs the `process.run` permission over it as well. |
+
+### `SessionStatus`
+
+How a program in a terminal said its work stands: its root status record.
+
+| Field | Type | |
+|---|---|---|
+| `kind` | `SessionStatusKind` | optional. What a blocked program waits for. |
+| `since` | `number` | When it came to this state, in milliseconds since 1970 (UTC). |
+| `state` | `SessionStatusState` |  |
+
+### `SessionStatusKind`
+
+What a blocked program waits for.
+
+`"permission" \| "question" \| "auth"`
+
+### `SessionStatusState`
+
+Where a program's work is.
+
+`"idle" \| "working" \| "error" \| "done" \| "blocked"`
 
 ### `SessionsSpawn`
 

@@ -11,8 +11,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use lume_proto::app::SessionNews;
+use lume_proto::{ProgramState, ProgramStatus};
 use lume_session::{
     BackendId, CommandState, ExitStatus, Foreground, Launcher, SessionEvent, SessionId,
     SessionState, is_shell_program, program_stem,
@@ -43,9 +45,36 @@ struct Known {
     /// prompt. A shell of the same name started later from a command line is not.
     shell_pids: Vec<u32>,
     state: SessionState,
+    /// The state of the root status record and when the program came to it, in
+    /// milliseconds since 1970.
+    root_since: Option<(ProgramState, u64)>,
+}
+
+/// The root status record of a state: the one with no `id`.
+fn root_status(state: &SessionState) -> Option<&ProgramStatus> {
+    state.statuses.iter().find(|status| status.id.is_none())
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        })
 }
 
 impl Known {
+    /// Notes when the root status record came to its state, once a report has been
+    /// taken in.
+    fn note_root(&mut self, at: u64) {
+        let now = root_status(&self.state).map(|status| status.state);
+        self.root_since = match (now, self.root_since) {
+            (None, _) => None,
+            (Some(state), Some((before, since))) if before == state => Some((state, since)),
+            (Some(state), _) => Some((state, at)),
+        };
+    }
+
     /// Whether the program that has the terminal is the session's shell itself.
     fn is_shell(&self, foreground: &Foreground) -> bool {
         self.pid == Some(foreground.pid) || self.shell_pids.contains(&foreground.pid)
@@ -222,6 +251,7 @@ impl SessionStates {
         if let Some(known) = self.sessions().get_mut(key) {
             known.state.apply(event);
             known.note_foreground();
+            known.note_root(now_ms());
         }
         // Nobody following is not an error.
         let _ = self.news.send(News {
@@ -253,6 +283,16 @@ impl SessionStates {
     /// What a session's reports add up to so far.
     pub fn state(&self, key: &SessionKey) -> Option<SessionState> {
         self.sessions().get(key).map(|known| known.state.clone())
+    }
+
+    /// How a session's program last said its work stands, and since when (milliseconds
+    /// since 1970), where it said and has not taken it back.
+    pub fn root_status(&self, key: &SessionKey) -> Option<(ProgramStatus, u64)> {
+        let sessions = self.sessions();
+        let known = sessions.get(key)?;
+        let status = root_status(&known.state)?.clone();
+        let since = known.root_since.map_or(0, |(_, since)| since);
+        Some((status, since))
     }
 
     /// What a session runs, and the directory it last reported, where both are known.
@@ -344,6 +384,34 @@ mod tests {
         // A report that was on its way brings nothing back.
         states.on_event(&key(1), &cwd("file://box/c"));
         assert_eq!(states.state(&key(1)), None);
+    }
+
+    #[test]
+    fn the_root_status_is_kept_with_when_its_state_began_until_it_is_taken_back() {
+        let states = states(&[1]);
+        let report = |state: ProgramState, id: Option<&str>| {
+            SessionEvent::ProgramStatus(ProgramStatus {
+                id: id.map(str::to_owned),
+                ..ProgramStatus::new(state, None)
+            })
+        };
+        assert_eq!(states.root_status(&key(1)), None);
+        states.on_event(&key(1), &report(ProgramState::Working, None));
+        let (status, began) = states.root_status(&key(1)).unwrap();
+        assert_eq!(status.state, ProgramState::Working);
+        assert!(began > 0);
+        // A record under the root, and the same state again, leave the time as it was.
+        states.on_event(&key(1), &report(ProgramState::Done, Some("build")));
+        states.on_event(&key(1), &report(ProgramState::Working, None));
+        assert_eq!(states.root_status(&key(1)).unwrap().1, began);
+
+        states.on_event(&key(1), &report(ProgramState::Blocked, None));
+        let (status, since) = states.root_status(&key(1)).unwrap();
+        assert_eq!(status.state, ProgramState::Blocked);
+        assert!(since >= began);
+
+        states.on_event(&key(1), &report(ProgramState::Clear, None));
+        assert_eq!(states.root_status(&key(1)), None);
     }
 
     #[test]

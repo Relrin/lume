@@ -13,12 +13,15 @@ use lume_layout::{Dir, Intent, NewContent, PaneContent, PaneId, SpawnRequest, UN
 use lume_plugin::broker::grant_of;
 use lume_plugin::permissions::{Kind, Prompt};
 use lume_plugin_api::types::{
-    Grant, NoticeLevel, PaneInfo, PromptWhen, ServicesCall, ServicesNotify, SessionEntry,
-    SessionsSpawn, SpawnPlace, UiToast, WorkspaceInfo, WorkspaceListed,
+    Grant, NoticeLevel, PaneInfo, PaneWorkspace, PromptWhen, ServicesCall, ServicesNotify,
+    SessionEntry, SessionStatus, SessionStatusKind, SessionStatusState, SessionsSpawn, SpawnPlace,
+    UiToast, WorkspaceInfo, WorkspaceListed,
 };
 use lume_plugin_api::{ApiError, Call, ErrorCode};
 use lume_proto::app::{AppReplyBody, PageRequestBody};
-use lume_proto::{ErrorCode as SessionCode, Launcher, Responder};
+use lume_proto::{
+    BlockKind, ErrorCode as SessionCode, Launcher, ProgramState, ProgramStatus, Responder,
+};
 use lume_session::{SessionError, start_dir_from_report};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
@@ -115,6 +118,7 @@ impl Plugins {
             Call::WorkspaceRoot(_) => Ok(json!(self.config.current().workspace.root.clone())),
             Call::WorkspaceList(_) => value_of(&self.workspace_list()?),
             Call::PanesFocused(_) => value_of(&self.focused_pane()),
+            Call::WorkspacePanes(_) => value_of(&self.workspace_panes()?),
             Call::HostsList(_) => value_of(&self.hosts_list()),
             Call::HostsShow(asked) => {
                 self.show_host(local, asked).await?;
@@ -539,6 +543,15 @@ impl Plugins {
                     machine.place(key.session, reported.as_deref())
                 });
                 let pane = services.panes.pane_of(&key);
+                let ended = listed.info.exit.is_some();
+                let status = if ended {
+                    None
+                } else {
+                    self.state
+                        .reports()
+                        .root_status(&key)
+                        .and_then(|(status, since)| status_of(&status, since))
+                };
                 SessionEntry {
                     session: listed.info.id.to_string(),
                     workspace: pane.and_then(|pane| belongs.get(&pane).cloned()),
@@ -550,11 +563,26 @@ impl Plugins {
                         .or_else(|| state.and_then(|state| state.title)),
                     cwd,
                     place,
-                    exited: listed.info.exit.is_some(),
+                    exited: ended,
+                    status,
                 }
             })
             .collect();
         value_of(&entries)
+    }
+
+    /// Every pane of the windows with its workspace, ordered by pane.
+    pub(super) fn workspace_panes(&self) -> Result<Vec<PaneWorkspace>, ApiError> {
+        let services = self.services_or_fail()?;
+        let mut panes: Vec<PaneWorkspace> = workspaces_of_panes(&services.panes.workspace())
+            .into_iter()
+            .map(|(pane, workspace)| PaneWorkspace {
+                pane: pane.to_string(),
+                workspace,
+            })
+            .collect();
+        panes.sort_by(|a, b| a.pane.cmp(&b.pane));
+        Ok(panes)
     }
 
     /// The workspaces there are, as plugins are given them.
@@ -885,6 +913,24 @@ impl Plugins {
     }
 }
 
+/// A program's root status record as plugins are told it. A record taken back is none.
+fn status_of(status: &ProgramStatus, since: u64) -> Option<SessionStatus> {
+    let state = match status.state {
+        ProgramState::Idle => SessionStatusState::Idle,
+        ProgramState::Working => SessionStatusState::Working,
+        ProgramState::Done => SessionStatusState::Done,
+        ProgramState::Blocked => SessionStatusState::Blocked,
+        ProgramState::Error => SessionStatusState::Error,
+        ProgramState::Clear => return None,
+    };
+    let kind = status.kind.map(|kind| match kind {
+        BlockKind::Permission => SessionStatusKind::Permission,
+        BlockKind::Question => SessionStatusKind::Question,
+        BlockKind::Auth => SessionStatusKind::Auth,
+    });
+    Some(SessionStatus { state, kind, since })
+}
+
 /// The workspace each pane of `layout` belongs to: that of its tab, or the one whose
 /// file holds the layout. A server's layout is no workspace's.
 pub(super) fn workspaces_of_panes(layout: &Workspace) -> HashMap<PaneId, String> {
@@ -1164,6 +1210,14 @@ pub(super) mod tests {
         let pane = services.panes.pane_of(&key).unwrap();
         assert_eq!(belongs.get(&pane).map(String::as_str), Some(WORKSPACE_NAME));
         assert!(belongs.values().any(|name| name == "play"));
+        // Plugins are given the same, as a list.
+        let listed = services.plugins.workspace_panes().unwrap();
+        assert_eq!(listed.len(), belongs.len());
+        assert!(
+            listed
+                .iter()
+                .any(|one| one.pane == pane.to_string() && one.workspace == WORKSPACE_NAME)
+        );
 
         // This machine is the first host, and the only one with nothing else set up.
         let hosts = services.plugins.hosts_list();

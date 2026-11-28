@@ -791,6 +791,43 @@ pub struct SessionEntry {
     /// those of a server's layout, which is no workspace of the application's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
+    /// How its program last said its work stands, where it says (with the terminal's
+    /// status report). Left out once the program took it back, and after it ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<SessionStatus>,
+}
+
+/// How a program in a terminal said its work stands: its root status record.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SessionStatus {
+    pub state: SessionStatusState,
+    /// What a blocked program waits for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<SessionStatusKind>,
+    /// When it came to this state, in milliseconds since 1970 (UTC).
+    pub since: u64,
+}
+
+/// Where a program's work is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SessionStatusState {
+    Idle,
+    Working,
+    /// Finished, with a result nobody has looked at yet.
+    Done,
+    /// Unable to go on until the user does something.
+    Blocked,
+    Error,
+}
+
+/// What a blocked program waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SessionStatusKind {
+    Permission,
+    Question,
+    Auth,
 }
 
 /// Where a session is that is not on this machine.
@@ -889,6 +926,13 @@ pub struct FocusedPane {
     /// The session it shows, if it is a terminal that has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+}
+
+/// A pane of the windows, with the workspace its tab belongs to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PaneWorkspace {
+    pub pane: String,
+    pub workspace: String,
 }
 
 /// How a host is reached.
