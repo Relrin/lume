@@ -468,6 +468,33 @@ impl ConfigService {
         Ok(())
     }
 
+    /// Sets one of a plugin's own settings in the user's file, by the plugin's local id
+    /// and the setting's key, or takes it out with `None`. Only a setting the plugin
+    /// declares, to a value its schema takes.
+    pub fn set_plugin_setting(
+        &self,
+        local: &str,
+        key: &str,
+        value: Option<&Value>,
+    ) -> Result<(), ConfigError> {
+        let path = format!("plugins.{}.{}", quoted(local), quoted(key));
+        let pointer = format!("/properties/{}", key.replace('~', "~0").replace('/', "~1"));
+        let declared = lock(&self.plugins)
+            .fragments
+            .get(local)
+            .is_some_and(|fragment| fragment.pointer(&pointer).is_some());
+        if !declared {
+            return Err(ConfigError::UnknownKey {
+                path,
+                suggestion: None,
+            });
+        }
+        match value {
+            Some(value) => self.set(&path, value),
+            None => self.unset(&path),
+        }
+    }
+
     fn check_plugin_setting(&self, path: &str, value: &Value) -> Result<(), ConfigError> {
         let Ok(segments) = split_path(path) else {
             return Ok(());
@@ -636,6 +663,11 @@ impl ConfigService {
             }
         }
     }
+}
+
+/// One segment of a setting's path, quoted, so a dot in it is not taken for a step.
+fn quoted(segment: &str) -> String {
+    format!("\"{}\"", segment.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 #[cfg(test)]
@@ -813,6 +845,74 @@ not-a-setting = 1
             .set("plugins.\"acme.meters\".rate", &json!(5))
             .unwrap();
         assert_eq!(service.plugin_settings("acme.meters")["rate"], 5);
+    }
+
+    #[test]
+    fn a_plugin_sets_only_its_own_declared_settings_and_can_take_one_out_again() {
+        let dir = TempDir::new("plugin-set");
+        let service = ConfigService::load(dir.dirs(), None);
+        let mut fragments = BTreeMap::new();
+        fragments.insert(
+            "addons.sidebar".to_owned(),
+            json!({
+                "type": "object",
+                "properties": {
+                    "detail": { "type": "string", "default": "balanced", "enum": ["detailed", "balanced", "minimal"] },
+                    "overrides": { "type": "object", "default": {} },
+                },
+            }),
+        );
+        service.set_plugins(PluginConfig {
+            themes: Vec::new(),
+            keys: Vec::new(),
+            fragments,
+            schema: None,
+            enabled: ["addons.sidebar".to_owned()].into_iter().collect(),
+        });
+        service
+            .set_plugin_setting("addons.sidebar", "detail", Some(&json!("minimal")))
+            .unwrap();
+        service
+            .set_plugin_setting(
+                "addons.sidebar",
+                "overrides",
+                Some(&json!({ "time": false })),
+            )
+            .unwrap();
+        let written = std::fs::read_to_string(dir.dirs().config_file()).unwrap();
+        assert!(
+            written.contains("[plugins.\"addons.sidebar\"]"),
+            "{written}"
+        );
+        assert_eq!(
+            service.plugin_settings("addons.sidebar")["detail"],
+            "minimal"
+        );
+        assert_eq!(
+            service.plugin_settings("addons.sidebar")["overrides"],
+            json!({ "time": false })
+        );
+        // Taken out of the file, its default holds again.
+        service
+            .set_plugin_setting("addons.sidebar", "detail", None)
+            .unwrap();
+        assert_eq!(
+            service.plugin_settings("addons.sidebar")["detail"],
+            "balanced"
+        );
+        assert!(matches!(
+            service.set_plugin_setting("addons.sidebar", "detail", Some(&json!("loud"))),
+            Err(ConfigError::InvalidValue { .. })
+        ));
+        assert!(matches!(
+            service.set_plugin_setting("addons.sidebar", "nope", Some(&json!(1))),
+            Err(ConfigError::UnknownKey { .. })
+        ));
+        // Another plugin's table, or one no plugin declares, is never written this way.
+        assert!(matches!(
+            service.set_plugin_setting("acme.other", "detail", Some(&json!("minimal"))),
+            Err(ConfigError::UnknownKey { .. })
+        ));
     }
 
     #[test]

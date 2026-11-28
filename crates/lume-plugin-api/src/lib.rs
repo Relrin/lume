@@ -30,9 +30,9 @@ use types::{
     MachinesAllow, MachinesSignIn, MetricsSample, MetricsSubscribe, MetricsUnsubscribe, NetFetch,
     Nothing, PaneInfo, PaneRef, PaneStats, PaneWrite, PanelId, PanelsSet, PanelsSetChildren,
     PermissionsRequest, ProcessExit, ProcessId, ProcessResult, ProcessRun, ProcessSpawn, SecretKey,
-    SecretSet, ServicesCall, SessionEntry, SessionsSpawn, SettingsGet, Spawned, StatusClear,
-    StatusSet, StreamId, StreamRead, StreamWrite, Subscribe, UiConfirm, UiPick, UiToast,
-    ViewInstance, ViewsInstances, ViewsPost, WorkspaceInfo,
+    SecretSet, ServicesCall, SessionEntry, SessionsSpawn, SettingsGet, SettingsSet, Spawned,
+    StatusClear, StatusSet, StreamId, StreamRead, StreamWrite, Subscribe, UiConfirm, UiPick,
+    UiToast, ViewInstance, ViewsInstances, ViewsPost, WorkspaceInfo,
 };
 use types::{
     FocusedPane, HostEntry, HostsShow, PaneWorkspace, ServicesNotify, ServicesSubscribe,
@@ -189,6 +189,10 @@ api! {
     /// One of the plugin's settings, by its key, or all of them as an object when no
     /// key is given. A setting the user has not set has its default.
     SettingsGet = "settings.get"(key): SettingsGet => Value;
+    /// Sets one of the plugin's own settings, by its key, in the user's configuration
+    /// file, under the plugin's table; null takes it out of the file, so its default
+    /// holds again. Only a setting the manifest declares, to a value it takes.
+    SettingsSet = "settings.set"(key, value): SettingsSet => ();
     /// Sets a condition the plugin's keys and menu items can be shown under.
     ContextSet = "context.set"(key, value): ContextSet => ();
     /// Starts hearing about a topic.

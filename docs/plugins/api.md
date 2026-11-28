@@ -568,6 +568,19 @@ One of the plugin's settings, by its key, or all of them as an object when no
 
 Gives `Json`.
 
+### `lume.settings.set(key, value?)`
+
+Sets one of the plugin's own settings, by its key, in the user's configuration
+ file, under the plugin's table; null takes it out of the file, so its default
+ holds again. Only a setting the manifest declares, to a value it takes.
+
+| Argument | Type | |
+|---|---|---|
+| `key` | `string` | One of the settings the plugin's manifest declares. |
+| `value` | `Json` | optional. What it is set to; null takes it out of the file. |
+
+Gives `void`.
+
 ## lume.status
 
 ### `lume.status.set(id, value, pane?)`
@@ -1468,6 +1481,13 @@ Where a program's work is.
 | Field | Type | |
 |---|---|---|
 | `key` | `string` | optional. One setting, by its key; all of the plugin's if left out. |
+
+### `SettingsSet`
+
+| Field | Type | |
+|---|---|---|
+| `key` | `string` | One of the settings the plugin's manifest declares. |
+| `value` | `Json` | optional. What it is set to; null takes it out of the file. |
 
 ### `SpawnOptions`
 

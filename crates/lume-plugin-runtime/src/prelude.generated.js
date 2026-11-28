@@ -378,6 +378,7 @@
   });
   Object.assign(namespace(["settings"]), {
     get: (key) => request("settings.get", { key }),
+    set: (key, value) => request("settings.set", { key, value }),
   });
   Object.assign(namespace(["status"]), {
     set: (id, value, pane) => told("status.set", { id, value, pane }),

@@ -1092,12 +1092,19 @@ async fn a_workspace_is_renamed_given_a_folder_and_deleted_with_both_its_files()
     let app = running_in(dir).await;
     let (carrier, _id) = page(&app).await;
     let here = std::env::temp_dir().to_string_lossy().into_owned();
+    let told = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = Arc::clone(&told);
+    app.panes.when_workspaces_changed(move || {
+        counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    });
 
     app.panes.set_root(Some(&here)).await.unwrap();
     assert_eq!(
         app.panes.config.current().workspace.root.as_deref(),
         Some(here.as_str())
     );
+    // Those who follow the list of workspaces, which names each one's folder, are told.
+    assert!(told.load(std::sync::atomic::Ordering::Relaxed) > 0);
     assert_eq!(
         app.panes
             .set_root(Some("/lume-no-such-directory-k7q"))

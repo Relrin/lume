@@ -80,10 +80,14 @@ impl Services {
         let panel = self.plugins.panel(id).ok_or_else(|| {
             CommandError::not_found(format!("no plugin that can be used adds the panel {id}"))
         })?;
-        let area = match panel.area.as_str() {
-            "left" => Area::Left,
-            "bottom" => Area::Bottom,
-            _ => Area::Right,
+        // Where it was placed, if it was; else where its manifest puts it.
+        let area = match self.panes.placed_panel(&panel.id) {
+            Some(Some(area)) => area,
+            _ => match panel.area.as_str() {
+                "left" => Area::Left,
+                "bottom" => Area::Bottom,
+                _ => Area::Right,
+            },
         };
         self.panes
             .show_plugin_panel(
@@ -184,6 +188,29 @@ impl Services {
                 return Ok(());
             }
             return self.plugin_panel(window, true, args).await;
+        }
+        if id == "lume.panel.place" {
+            let panel = args
+                .get("panel")
+                .and_then(Value::as_str)
+                .ok_or_else(|| CommandError::bad_request("which panel is not said"))?;
+            let area = match args.get("area").and_then(Value::as_str) {
+                Some("left") => Some(Area::Left),
+                Some("right") => Some(Area::Right),
+                Some("bottom") => Some(Area::Bottom),
+                Some("hidden") => None,
+                _ => {
+                    return Err(CommandError::bad_request(
+                        "a panel is placed left, right, bottom or hidden",
+                    ));
+                }
+            };
+            let Some(found) = self.plugins.panel(panel) else {
+                return Err(CommandError::not_found(format!(
+                    "no plugin that can be used adds the panel {panel}"
+                )));
+            };
+            return self.panes.place_panel(panel, area, found.width).await;
         }
         if matches!(id, "lume.panel.show" | "lume.panel.close") {
             return self

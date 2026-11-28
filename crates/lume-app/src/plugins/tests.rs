@@ -51,6 +51,81 @@ async fn stored_values_changed_together_are_all_kept() {
     assert_eq!(written, json!({ "one": true, "other": true }));
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plugin_writes_its_own_settings_and_reads_them_back() {
+    use crate::marks::Marks;
+    use crate::testing::TempDir;
+
+    let dir = TempDir::new("settings-set");
+    std::fs::create_dir_all(&dir.dirs().config).unwrap();
+    let state = AppState::new(
+        tokio::runtime::Handle::current(),
+        lume_session::Router::new(),
+        Vec::new(),
+        Duration::from_secs(600),
+        Arc::new(Marks::start()),
+    );
+    let config = ConfigService::load(dir.dirs(), None);
+    let mut fragments = std::collections::BTreeMap::new();
+    fragments.insert(
+        "acme.side".to_owned(),
+        json!({
+            "type": "object",
+            "properties": { "density": { "type": "string", "default": "comfortable", "enum": ["compact", "comfortable"] } },
+        }),
+    );
+    config.set_plugins(PluginConfig {
+        themes: Vec::new(),
+        keys: Vec::new(),
+        fragments,
+        schema: None,
+        enabled: ["acme.side".to_owned()].into_iter().collect(),
+    });
+    let plugins = Plugins::new(
+        config.dirs(),
+        Arc::new(crate::builtins::registry()),
+        state,
+        Arc::clone(&config),
+    );
+    let set = |key: &str, value: Value| {
+        Call::SettingsSet(lume_plugin_api::types::SettingsSet {
+            key: key.to_owned(),
+            value,
+        })
+    };
+    plugins
+        .serve("acme.side", set("density", json!("compact")))
+        .await
+        .unwrap();
+    let read = plugins
+        .serve(
+            "acme.side",
+            Call::SettingsGet(lume_plugin_api::types::SettingsGet {
+                key: Some("density".to_owned()),
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(read, json!("compact"));
+    let written = std::fs::read_to_string(dir.dirs().config_file()).unwrap();
+    assert!(written.contains("density = \"compact\""), "{written}");
+
+    // Only what the plugin declares, to a value it takes.
+    for refused in [set("density", json!("huge")), set("theme", json!("x"))] {
+        let error = plugins.serve("acme.side", refused).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::Invalid);
+    }
+    // Null takes it out of the file: the default holds again.
+    plugins
+        .serve("acme.side", set("density", Value::Null))
+        .await
+        .unwrap();
+    assert_eq!(
+        config.plugin_settings("acme.side")["density"],
+        "comfortable"
+    );
+}
+
 #[test]
 fn a_session_that_is_not_of_this_machine_names_no_folder_and_no_process() {
     use lume_proto::{ExitStatus, Foreground, SessionEvent, SessionState};

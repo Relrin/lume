@@ -296,6 +296,16 @@ pub struct SettingsGet {
 
 #[derive(Clone, Debug, PartialEq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct SettingsSet {
+    /// One of the settings the plugin's manifest declares.
+    pub key: String,
+    /// What it is set to; null takes it out of the file.
+    #[serde(default)]
+    pub value: Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ContextSet {
     /// The name of a condition the plugin's keys and menus can be shown under, as
     /// `plugin:<id>.<key>`.

@@ -172,6 +172,9 @@ on from it and opens no streams for it.
 
 A plugin that is turned off, or that cannot be used, shows only its details.
 
+Its view writes the values with [`lume.settings.set`](#writing-settings-in-code), through the
+plugin's code, so they live where the rows' do and the user can still edit them by hand.
+
 ### Rows on the application's pages
 
 A setting can sit on one of the application's own pages instead. Give the page's id, and the group
@@ -212,7 +215,8 @@ cpu = true
 rate = 5
 ```
 
-The settings window writes there, and the user can edit the file by hand. Lume checks the table
+The settings window writes there, the plugin's code can with `lume.settings.set`, and the user
+can edit the file by hand. Lume checks the table
 against the manifest: a key the plugin does not declare, or a value of the wrong type, outside the
 bounds or not among the choices, is reported to the user as a problem in the configuration.
 
@@ -245,6 +249,23 @@ lume.settings
 
 `onChange` is not called for the values the plugin starts with. Read them once with `get`, as
 above.
+
+### Writing settings in code
+
+```js
+await lume.settings.set("density", "compact");
+await lume.settings.set("overrides", { time: false });
+await lume.settings.set("density", null); // out of the file: the default holds again
+```
+
+`lume.settings.set(key, value)` writes one of the plugin's own settings into the user's
+`config.toml`, under the plugin's table, as the settings window would. It needs no permission: a
+plugin writes only its own table, and only a key its manifest declares. A value the setting does
+not take is refused with `invalid`, as is a key the manifest does not declare; a file Lume cannot
+write to safely, such as one that is not TOML, fails with what is wrong with it.
+
+Every plugin's `onChange` listeners hear the change, the writer's own included, as they would hear
+the user's.
 
 Some settings need no code at all. A status item's `shown-when` and `slot-setting` are read by the
 window itself. See [status items](placement.md#shown-when-a-switch-for-the-item).

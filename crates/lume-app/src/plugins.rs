@@ -1480,6 +1480,20 @@ impl Plugins {
                     None => settings,
                 })
             }
+            Call::SettingsSet(set) => {
+                let value = (!set.value.is_null()).then_some(&set.value);
+                self.config
+                    .set_plugin_setting(local, &set.key, value)
+                    .map_err(|error| {
+                        let code = match error {
+                            lume_config::ConfigError::UnknownKey { .. }
+                            | lume_config::ConfigError::InvalidValue { .. } => ErrorCode::Invalid,
+                            _ => ErrorCode::Failed,
+                        };
+                        api_error(code, error.to_string())
+                    })?;
+                Ok(Value::Null)
+            }
             Call::EventsSubscribe(subscribe) => {
                 let mut inner = self.inner();
                 if let Some(loaded) = inner.loaded.get_mut(local) {

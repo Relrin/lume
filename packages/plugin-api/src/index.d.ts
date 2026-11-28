@@ -1024,6 +1024,17 @@ export interface SettingsGet {
   key?: string;
 }
 
+export interface SettingsSet {
+  /**
+   * One of the settings the plugin's manifest declares.
+   */
+  key: string;
+  /**
+   * What it is set to; null takes it out of the file.
+   */
+  value?: Json;
+}
+
 /**
  * A program that is started and left running.
  */
@@ -1811,6 +1822,12 @@ export interface LumeCalls {
      *  key is given. A setting the user has not set has its default.
      */
     get(key?: string): Promise<Json>;
+    /**
+     * Sets one of the plugin's own settings, by its key, in the user's configuration
+     *  file, under the plugin's table; null takes it out of the file, so its default
+     *  holds again. Only a setting the manifest declares, to a value it takes.
+     */
+    set(key: string, value?: Json): Promise<void>;
   };
   readonly status: {
     /**

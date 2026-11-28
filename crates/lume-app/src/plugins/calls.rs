@@ -1305,4 +1305,67 @@ pub(super) mod tests {
         assert_eq!(folded(panes), (false, 346));
         services.state.shutdown().await;
     }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_placed_panel_moves_in_every_window_and_is_folded_away_where_hidden() {
+        use lume_layout::Area;
+
+        let dir = TempDir::new("plugin-panel-place");
+        let (services, _key) = running(&dir).await;
+        let panes = &services.panes;
+        let window = panes.focused_window().unwrap();
+        let id = "acme.side.list";
+        panes
+            .show_plugin_panel(window, id, "acme.side", "list", Area::Left, Some(346))
+            .await
+            .unwrap();
+        let side = |panes: &crate::panes::Panes| {
+            let layout = panes.workspace();
+            let dock = &layout.window(window).unwrap().dock;
+            [Area::Left, Area::Right, Area::Bottom]
+                .into_iter()
+                .find(|area| {
+                    dock.area(*area)
+                        .panels
+                        .iter()
+                        .any(|found| found.id.to_string() == id)
+                })
+                .map(|area| (area, dock.area(area).collapsed))
+        };
+        assert_eq!(side(panes), Some((Area::Left, false)));
+        panes
+            .place_panel(id, Some(Area::Right), Some(300))
+            .await
+            .unwrap();
+        assert_eq!(side(panes), Some((Area::Right, false)));
+        assert_eq!(panes.placed_panel(id), Some(Some(Area::Right)));
+        // The side it is the first panel of is as wide as it asks.
+        let width = |panes: &crate::panes::Panes, area| {
+            panes
+                .workspace()
+                .window(window)
+                .unwrap()
+                .dock
+                .area(area)
+                .size
+        };
+        assert_eq!(width(panes, Area::Right), 300);
+        panes.place_panel(id, None, Some(300)).await.unwrap();
+        assert_eq!(side(panes), Some((Area::Right, true)));
+        panes
+            .place_panel(id, Some(Area::Left), Some(300))
+            .await
+            .unwrap();
+        assert_eq!(side(panes), Some((Area::Left, false)));
+        // A panel no window has is only remembered.
+        panes
+            .place_panel("acme.side.other", Some(Area::Right), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            panes.placed_panel("acme.side.other"),
+            Some(Some(Area::Right))
+        );
+        services.state.shutdown().await;
+    }
 }

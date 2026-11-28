@@ -1070,7 +1070,10 @@ impl Panes {
         tokio::task::spawn_blocking(move || config.set_workspace_root(&name, root.as_deref()))
             .await
             .map_err(|error| CommandError::internal(error.to_string()))?
-            .map_err(CommandError::from)
+            .map_err(CommandError::from)?;
+        // The list of workspaces names each one's folder: those who follow it are told.
+        self.workspaces_changed();
+        Ok(())
     }
 }
 

@@ -53,7 +53,13 @@ schemes = ["acme-review"]
 See [the manifest](manifest.md#contributespane-views) for every key. `onView:<name>` starts the
 plugin's code when the view is first shown; a view whose plugin has code is never shown without it.
 
-A panel is shown and hidden by the user, like any panel. A pane view is opened:
+A panel is shown and hidden by the user, like any panel. The first time a window shows it, it goes
+to the side its `area` names. A plugin with `layout.write` can move it with the command
+`lume.panel.place`, `{ "panel": "acme.review.changes", "area": "left" }`: in every window that has
+it, it goes to the start of that side, which is opened; `"hidden"` folds its side away. Windows
+that show it later put it at the side last placed, for as long as the application runs.
+
+A pane view is opened:
 
 - by the plugin's code, with [`lume.ui.openView`](api.md#lumeuiopenviewview-options), which needs
   no permission for the plugin's own views;

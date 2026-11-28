@@ -545,6 +545,13 @@ const COMMANDS: &[Row] = &[
     ),
     ("lume.panel.show", "Show Panel", "Panel", Runs::Core, false),
     (
+        "lume.panel.place",
+        "Place Panel",
+        "Panel",
+        Runs::Core,
+        false,
+    ),
+    (
         "lume.panel.close",
         "Close Panel",
         "Panel",
@@ -972,6 +979,20 @@ fn arguments(id: &str) -> Option<Value> {
                 },
             }),
             &[],
+        )),
+        "lume.panel.place" => Some(object(
+            json!({
+                "panel": {
+                    "type": "string",
+                    "description": "A plugin's panel, by its id: the plugin's and the panel's name, as in acme.tools.processes.",
+                },
+                "area": {
+                    "type": "string",
+                    "enum": ["left", "right", "bottom", "hidden"],
+                    "description": "The side it goes to in every window that has it, and in those that show it later; hidden folds its side away.",
+                },
+            }),
+            &["panel", "area"],
         )),
         "lume.panel.show" | "lume.panel.close" => Some(object(
             json!({ "panel": {

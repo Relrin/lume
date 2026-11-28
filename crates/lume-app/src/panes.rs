@@ -488,6 +488,9 @@ pub struct Panes {
     /// The pane that was last seen with the keyboard there. Told again only when it is
     /// another.
     focus_seen: Mutex<Option<Option<PaneId>>>,
+    /// Where plugins' panels were placed, by the panel's id: a side, or folded away
+    /// (`None`). A window that shows one later puts it there.
+    placed: Mutex<HashMap<String, Option<Area>>>,
 }
 
 /// Something that is told of a pane, by its id.
@@ -554,6 +557,7 @@ impl Panes {
             workspaces_seen: Mutex::new(None),
             focus_told: Mutex::new(Vec::new()),
             focus_seen: Mutex::new(None),
+            placed: Mutex::new(HashMap::new()),
         });
         panes.sync_tab_panel().await;
         (panes, opened.fresh)
@@ -1660,6 +1664,79 @@ impl Panes {
             })
             .await?;
         Ok(true)
+    }
+
+    /// Places a plugin's panel in every window that has it: at a side, moved to its
+    /// start and opened, or with `None` its side folded away. Windows that show it from
+    /// then on put it at that side. A side it is the first panel of is made `width`
+    /// wide, if the panel asks to be, as when a window first shows it.
+    pub async fn place_panel(
+        &self,
+        id: &str,
+        area: Option<Area>,
+        width: Option<u16>,
+    ) -> Result<(), CommandError> {
+        let panel = PanelId::new(id)
+            .map_err(|why| CommandError::bad_request(format!("`{id}` is not a panel id: {why}")))?;
+        lock(&self.placed).insert(id.to_owned(), area);
+        for window in self.workspace().windows {
+            let have = [Area::Left, Area::Right, Area::Bottom]
+                .into_iter()
+                .find(|side| {
+                    window
+                        .dock
+                        .area(*side)
+                        .panels
+                        .iter()
+                        .any(|found| found.id == panel)
+                });
+            let Some(have) = have else {
+                continue;
+            };
+            let Some(area) = area else {
+                self.layout
+                    .apply_core(Intent::PanelToggle {
+                        window: window.id,
+                        area: have,
+                        on: Some(false),
+                    })
+                    .await?;
+                continue;
+            };
+            if have != area {
+                if let Some(size) = width.filter(|_| window.dock.area(area).panels.is_empty()) {
+                    self.layout
+                        .apply_core(Intent::PanelResize {
+                            window: window.id,
+                            area,
+                            size,
+                        })
+                        .await?;
+                }
+                self.layout
+                    .apply_core(Intent::PanelMove {
+                        window: window.id,
+                        panel: panel.clone(),
+                        area,
+                        index: 0,
+                    })
+                    .await?;
+            }
+            self.layout
+                .apply_core(Intent::PanelToggle {
+                    window: window.id,
+                    area,
+                    on: Some(true),
+                })
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// The side a plugin's panel was placed at, if it was; `Some(None)` if it was
+    /// folded away.
+    pub fn placed_panel(&self, id: &str) -> Option<Option<Area>> {
+        lock(&self.placed).get(id).copied()
     }
 
     /// Puts the list of tabs where the configuration says it goes, in every window: in
