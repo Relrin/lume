@@ -1,5 +1,6 @@
 # A plugin for the end-to-end tests: from its start it hears another plugin's events,
-# the workspaces there are and the hosts, and writes down what it heard.
+# the workspaces there are, the hosts and the pane with the keyboard, and writes down
+# what it heard.
 schema = 1
 id = "test.follower"
 name = "Follower"

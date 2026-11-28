@@ -297,7 +297,7 @@ command = "refresh"
 
 - `key` is a chord, such as `ctrl+shift+y` or `f7`, or several chords with spaces between them for
   a sequence.
-- `macos` gives other keys on a Mac.
+- `macos` gives other keys on a Mac. A binding with `macos` and no `key` binds a key on a Mac only.
 - `command` is one of the plugin's own commands, a dependency's, or one of the application's that
   needs no permission.
 - `args` is given to the command.

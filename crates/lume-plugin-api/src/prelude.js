@@ -218,6 +218,7 @@
     },
     panes: {
       onEvent: (listener) => listen("session", listener, true),
+      onFocus: (listener) => listen("focus", listener, true),
     },
     workspace: {
       onChange: (listener) => listen("workspace", listener, true),

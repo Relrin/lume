@@ -333,8 +333,9 @@ pub fn resolve_keymap(
 pub struct PluginBinding {
     /// The plugin, as installed.
     pub plugin: String,
-    /// The keys, and the keys on a Mac where they differ.
-    pub keys: String,
+    /// The keys, and the keys on a Mac where they differ. A binding with keys for a Mac
+    /// only has none elsewhere.
+    pub keys: Option<String>,
     pub macos: Option<String>,
     pub command: String,
     pub args: Value,
@@ -398,9 +399,10 @@ pub fn resolve_keymap_with(
         .collect();
     let mut taken: Vec<KeySequence> = Vec::new();
     for plugin in plugins {
-        let written = match (&plugin.macos, platform) {
-            (Some(macos), Platform::Macos) => macos,
-            _ => &plugin.keys,
+        let written = match (&plugin.macos, platform, &plugin.keys) {
+            (Some(macos), Platform::Macos, _) => macos,
+            (_, _, Some(keys)) => keys,
+            (_, _, None) => continue,
         };
         let drop = |message: String, dropped: &mut Vec<Dropped>| {
             dropped.push(Dropped {
@@ -860,7 +862,7 @@ mod tests {
         }]);
         let binding = |keys: &str| PluginBinding {
             plugin: "acme.x".to_owned(),
-            keys: keys.to_owned(),
+            keys: Some(keys.to_owned()),
             macos: Some("cmd+shift+y".to_owned()),
             command: "acme.x.go".to_owned(),
             args: Value::Null,
@@ -916,6 +918,38 @@ mod tests {
             &plugins[..1],
         );
         let wanted = KeySequence::parse("cmd+shift+y").unwrap();
+        assert!(
+            mac.bindings
+                .iter()
+                .any(|binding| binding.command == "acme.x.go" && binding.keys == wanted),
+            "{dropped:#?}"
+        );
+        // A key for a Mac only binds nothing elsewhere, and is no problem there.
+        let mac_only = [PluginBinding {
+            keys: None,
+            macos: Some("cmd+b".to_owned()),
+            ..binding("unused")
+        }];
+        let (windows, dropped) = resolve_keymap_with(
+            &layered.config,
+            &layered.sources,
+            Platform::Windows,
+            &mac_only,
+        );
+        assert!(dropped.is_empty(), "{dropped:#?}");
+        assert!(
+            !windows
+                .bindings
+                .iter()
+                .any(|binding| binding.command == "acme.x.go")
+        );
+        let (mac, dropped) = resolve_keymap_with(
+            &layered.config,
+            &layered.sources,
+            Platform::Macos,
+            &mac_only,
+        );
+        let wanted = KeySequence::parse("cmd+b").unwrap();
         assert!(
             mac.bindings
                 .iter()

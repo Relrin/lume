@@ -2375,6 +2375,9 @@ fn a_plugin_hears_another_ones_events_the_workspaces_and_the_hosts() {
         logged(plugin, "hosts local")
     });
     assert!(logged(&follower, "sessions in default"), "{follower}");
+    app.until_plugin("test.follower", "the focused pane", |plugin| {
+        logged(plugin, "focused in default")
+    });
 
     // Its events reach a plugin that listens, and one it does not declare is refused.
     app.ctl(&["command", "test.announcer.announce", "{}"])
@@ -2391,6 +2394,10 @@ fn a_plugin_hears_another_ones_events_the_workspaces_and_the_hosts() {
         .ok("a new workspace");
     app.until_plugin("test.follower", "the workspaces", |plugin| {
         logged(plugin, "workspaces open beside,default current beside")
+    });
+    // Its tab's pane has the keyboard now.
+    app.until_plugin("test.follower", "the focus", |plugin| {
+        logged(plugin, "focus moved to beside")
     });
     app.quit();
 }

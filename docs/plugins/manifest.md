@@ -167,11 +167,14 @@ bind.
 
 | Key       | Type   | Default | What it is                                                                  |
 | --------- | ------ | ------- | --------------------------------------------------------------------------- |
-| `key`     | string | needed  | The keys, as in `ctrl+shift+y`, or several chords with spaces between them. |
+| `key`     | string | none    | The keys, as in `ctrl+shift+y`, or several chords with spaces between them. |
 | `macos`   | string | none    | The keys on a Mac, where they differ.                                       |
 | `command` | string | needed  | The plugin's own command, one of the application's, or a dependency's.      |
 | `args`    | any    | none    | Arguments given to the command.                                             |
 | `when`    | string | none    | When the key holds: a [condition](placement.md#conditions).                 |
+
+A binding gives `key`, `macos` or both. With `macos` alone, the command has a key on a Mac and none
+elsewhere.
 
 ## `[[contributes.menus]]`
 

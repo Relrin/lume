@@ -380,6 +380,15 @@ Needs the `panes.read` permission.
 
 Gives `PaneStats`.
 
+### `lume.panes.focused()`
+
+The pane that has the keyboard in the window the user works in, with the
+ workspace its tab belongs to and the session it shows, or null.
+
+Needs the `workspace.read` permission.
+
+Gives `FocusedPane \| null`.
+
 ## lume.permissions
 
 ### `lume.permissions.request(permission, scope?, reason?)`
@@ -845,6 +854,16 @@ A server's answer whose body is read from a stream.
 | `status` | `number` |  |
 | `stream` | `number` |  |
 | `url` | `string` |  |
+
+### `FocusedPane`
+
+The pane that has the keyboard in the window the user works in.
+
+| Field | Type | |
+|---|---|---|
+| `pane` | `string` |  |
+| `session` | `string` | optional. The session it shows, if it is a terminal that has one. |
+| `workspace` | `string` | optional. The workspace its tab belongs to. A server's layout is no workspace's. |
 
 ### `FsChange`
 
@@ -1528,7 +1547,7 @@ What a status item's colour says.
 
 What the plugin can hear about.
 
-`"session" \| "workspace" \| "workspaces" \| "hosts"`
+`"session" \| "workspace" \| "workspaces" \| "hosts" \| "focus"`
 
 ### `UiConfirm`
 

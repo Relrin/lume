@@ -34,7 +34,9 @@ use types::{
     StatusSet, StreamId, StreamRead, StreamWrite, Subscribe, UiConfirm, UiPick, UiToast,
     ViewInstance, ViewsInstances, ViewsPost, WorkspaceInfo,
 };
-use types::{HostEntry, HostsShow, ServicesNotify, ServicesSubscribe, WorkspaceListed};
+use types::{
+    FocusedPane, HostEntry, HostsShow, ServicesNotify, ServicesSubscribe, WorkspaceListed,
+};
 use types::{OpenedView, StreamGrant, StreamRevoke, UiOpenView};
 
 /// The major version of the API, which a manifest's `api` names.
@@ -306,6 +308,9 @@ api! {
     /// The workspaces there are, in alphabetical order: which are open, which holds the
     /// layout and which is in use.
     WorkspaceList = "workspace.list"(): Nothing => Vec<WorkspaceListed>, needs "workspace.read";
+    /// The pane that has the keyboard in the window the user works in, with the
+    /// workspace its tab belongs to and the session it shows, or null.
+    PanesFocused = "panes.focused"(): Nothing => Option<FocusedPane>, needs "workspace.read";
     /// The machines sessions can be on: this one first, then the Rex servers the user
     /// added, connected or not, then the machines sessions reached over SSH or into WSL.
     HostsList = "hosts.list"(): Nothing => Vec<HostEntry>, needs "workspace.read";

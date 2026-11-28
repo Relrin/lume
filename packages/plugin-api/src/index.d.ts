@@ -160,6 +160,21 @@ export interface FetchStreamResult {
 }
 
 /**
+ * The pane that has the keyboard in the window the user works in.
+ */
+export interface FocusedPane {
+  pane: string;
+  /**
+   * The session it shows, if it is a terminal that has one.
+   */
+  session?: string;
+  /**
+   * The workspace its tab belongs to. A server's layout is no workspace's.
+   */
+  workspace?: string;
+}
+
+/**
  * What happened to a path that is watched.
  */
 export type FsChange = "created" | "changed" | "removed" | "other";
@@ -1154,7 +1169,11 @@ export type Topic =
    * The machines sessions are on: a server connected, lost or reached faster, a
    * session begun or ended on one.
    */
-  | "hosts";
+  | "hosts"
+  /**
+   * The pane that has the keyboard in the window the user works in.
+   */
+  | "focus";
 
 export interface UiConfirm {
   /**
@@ -1355,6 +1374,13 @@ export interface LumeBase {
   readonly panes: {
     /** The same as `sessions.onEvent`: what the panes' sessions report. */
     onEvent(listener: (report: SessionReport) => void): Disposable;
+    /**
+     * Hears when another pane has the keyboard in the window the user works in, or the
+     * window they work in is another: the listener is given it as `panes.focused`
+     * gives it, or null. Of changes that come faster than it hears them, only the
+     * latest is given. Needs the `workspace.read` permission.
+     */
+    onFocus(listener: (focused: FocusedPane | null) => void): Disposable;
   };
   readonly panels: {
     /**
@@ -1648,6 +1674,13 @@ export interface LumeCalls {
      * Needs the `panes.read` permission.
      */
     stats(pane: string): Promise<PaneStats>;
+    /**
+     * The pane that has the keyboard in the window the user works in, with the
+     *  workspace its tab belongs to and the session it shows, or null.
+     *
+     * Needs the `workspace.read` permission.
+     */
+    focused(): Promise<FocusedPane | null>;
   };
   readonly permissions: {
     /**

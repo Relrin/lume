@@ -114,6 +114,7 @@ impl Plugins {
             Call::WorkspaceCurrent(_) => value_of(&self.workspace_info()?),
             Call::WorkspaceRoot(_) => Ok(json!(self.config.current().workspace.root.clone())),
             Call::WorkspaceList(_) => value_of(&self.workspace_list()?),
+            Call::PanesFocused(_) => value_of(&self.focused_pane()),
             Call::HostsList(_) => value_of(&self.hosts_list()),
             Call::HostsShow(asked) => {
                 self.show_host(local, asked).await?;
@@ -886,7 +887,7 @@ impl Plugins {
 
 /// The workspace each pane of `layout` belongs to: that of its tab, or the one whose
 /// file holds the layout. A server's layout is no workspace's.
-fn workspaces_of_panes(layout: &Workspace) -> HashMap<PaneId, String> {
+pub(super) fn workspaces_of_panes(layout: &Workspace) -> HashMap<PaneId, String> {
     let mut belongs = HashMap::new();
     if layout.backend.is_some() {
         return belongs;
@@ -1168,6 +1169,86 @@ pub(super) mod tests {
         let hosts = services.plugins.hosts_list();
         assert_eq!(hosts[0].id, "local");
         assert_eq!(hosts.len(), 1);
+        services.state.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_pane_with_the_keyboard_is_given_with_its_workspace_and_told_when_it_changes() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = TempDir::new("plugin-focus");
+        let (services, key) = running(&dir).await;
+        let first = services.panes.pane_of(&key).unwrap();
+        let focused = services.plugins.focused_pane().unwrap();
+        assert_eq!(focused.pane, first.to_string());
+        assert_eq!(focused.workspace.as_deref(), Some(WORKSPACE_NAME));
+        assert_eq!(focused.session, Some(key.session.to_string()));
+
+        let told = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&told);
+        services.panes.when_focus_changed(move || {
+            counted.fetch_add(1, Ordering::Relaxed);
+        });
+        // Another workspace opened beside it brings a tab whose pane has the keyboard.
+        services
+            .panes
+            .switch("play", crate::workspaces::Find::New)
+            .await
+            .unwrap();
+        let now = services.plugins.focused_pane().unwrap();
+        assert_ne!(now.pane, first.to_string());
+        assert_eq!(now.workspace.as_deref(), Some("play"));
+        assert!(told.load(Ordering::Relaxed) > 0);
+
+        // Focusing the first pane again is heard too.
+        let before = told.load(Ordering::Relaxed);
+        services
+            .panes
+            .layout
+            .apply_core(Intent::Focus {
+                target: lume_layout::FocusTarget::Pane { pane: first },
+            })
+            .await
+            .unwrap();
+        let back = services.plugins.focused_pane().unwrap();
+        assert_eq!(back.pane, first.to_string());
+        assert_eq!(back.workspace.as_deref(), Some(WORKSPACE_NAME));
+        // Listeners are told as the layout's changes are acted on, after the change.
+        let waited = std::time::Instant::now();
+        while told.load(Ordering::Relaxed) == before
+            && waited.elapsed() < std::time::Duration::from_secs(5)
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(told.load(Ordering::Relaxed) > before);
+        services.state.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_panel_folds_away_and_opens_the_side_it_is_at() {
+        use lume_layout::Area;
+
+        let dir = TempDir::new("plugin-panel-toggle");
+        let (services, _key) = running(&dir).await;
+        let panes = &services.panes;
+        let window = panes.focused_window().unwrap();
+        let id = "acme.side.list";
+        // A window without the panel has nothing folded.
+        assert!(!panes.toggle_panel(window, id).await.unwrap());
+        panes
+            .show_plugin_panel(window, id, "acme.side", "list", Area::Right, Some(346))
+            .await
+            .unwrap();
+        let folded = |panes: &crate::panes::Panes| {
+            let layout = panes.workspace();
+            let area = layout.window(window).unwrap().dock.area(Area::Right);
+            (area.collapsed, area.size)
+        };
+        assert_eq!(folded(panes), (false, 346));
+        assert!(panes.toggle_panel(window, id).await.unwrap());
+        assert!(folded(panes).0);
+        assert!(panes.toggle_panel(window, id).await.unwrap());
+        assert_eq!(folded(panes), (false, 346));
         services.state.shutdown().await;
     }
 }

@@ -960,11 +960,17 @@ fn arguments(id: &str) -> Option<Value> {
         | "lume.pane.show-in-new-window"
         | "lume.pane.move-to-new-tab" => Some(object(json!({ "pane": pane }), &[])),
         "lume.panel.toggle" => Some(object(
-            json!({ "area": {
-                "type": "string",
-                "enum": ["left", "right", "bottom"],
-                "description": "The side to fold away or open; the one with the tabs if left out.",
-            } }),
+            json!({
+                "area": {
+                    "type": "string",
+                    "enum": ["left", "right", "bottom"],
+                    "description": "The side to fold away or open; the one with the tabs if left out.",
+                },
+                "panel": {
+                    "type": "string",
+                    "description": "A plugin's panel, by its id: the side it is at is folded away or opened, or it is shown if the window has it nowhere. It goes before `area`.",
+                },
+            }),
             &[],
         )),
         "lume.panel.show" | "lume.panel.close" => Some(object(

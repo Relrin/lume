@@ -330,6 +330,8 @@ pub struct Plugins {
     told_workspaces: Mutex<Option<Value>>,
     /// The hosts plugins were last told there are.
     told_hosts: Mutex<Option<Value>>,
+    /// The pane plugins were last told has the keyboard.
+    told_focus: Mutex<Option<Value>>,
     /// Packages the settings window is installing, waiting for the user's word.
     waiting: manage::Waiting,
     /// What this run has found of the packages it hashed, so one is hashed again only
@@ -440,6 +442,7 @@ impl Plugins {
             told_workspace: Mutex::new(None),
             told_workspaces: Mutex::new(None),
             told_hosts: Mutex::new(None),
+            told_focus: Mutex::new(None),
             waiting: manage::Waiting::default(),
             seen: Arc::new(Seen::default()),
             kv: Mutex::new(HashMap::new()),
@@ -493,6 +496,13 @@ impl Plugins {
                 host.tell_workspaces();
                 host.tell_workspace();
                 host.tell_hosts();
+                host.tell_focus();
+            }
+        });
+        let host = Arc::downgrade(self);
+        services.panes.when_focus_changed(move || {
+            if let Some(host) = host.upgrade() {
+                host.tell_focus();
             }
         });
         let this = Arc::clone(self);

@@ -220,6 +220,7 @@
     },
     panes: {
       onEvent: (listener) => listen("session", listener, true),
+      onFocus: (listener) => listen("focus", listener, true),
     },
     workspace: {
       onChange: (listener) => listen("workspace", listener, true),
@@ -350,6 +351,7 @@
     text: (pane) => request("panes.text", { pane }),
     write: (pane, text) => request("panes.write", { pane, text }),
     stats: (pane) => request("panes.stats", { pane }),
+    focused: () => request("panes.focused", {}),
   });
   Object.assign(namespace(["permissions"]), {
     request: (permission, scope, reason) => request("permissions.request", { permission, scope, reason }),

@@ -482,6 +482,12 @@ pub struct Panes {
     /// What the workspaces were last seen as: the one that holds the layout, the
     /// current one and those open beside it. Told again only when it is different.
     workspaces_seen: Mutex<Option<(String, String, Vec<String>)>>,
+    /// Who is told when the pane that has the keyboard in the window the user works in
+    /// may have changed.
+    focus_told: Mutex<Vec<Listener>>,
+    /// The pane that was last seen with the keyboard there. Told again only when it is
+    /// another.
+    focus_seen: Mutex<Option<Option<PaneId>>>,
 }
 
 /// Something that is told of a pane, by its id.
@@ -546,6 +552,8 @@ impl Panes {
             kept_running: Mutex::new(HashSet::new()),
             workspaces_told: Mutex::new(Vec::new()),
             workspaces_seen: Mutex::new(None),
+            focus_told: Mutex::new(Vec::new()),
+            focus_seen: Mutex::new(None),
         });
         panes.sync_tab_panel().await;
         (panes, opened.fresh)
@@ -1183,6 +1191,7 @@ impl Panes {
                     names_a_session = changes.iter().any(shows_a_session);
                     self.follow_current_workspace();
                     self.workspaces_may_have_changed();
+                    self.focus_may_have_changed();
                 }
                 LayoutEvent::Reset(snapshot) => {
                     // Another workspace is on show. The windows it has are opened
@@ -1219,6 +1228,7 @@ impl Panes {
                         }));
                     }
                     self.workspaces_may_have_changed();
+                    self.focus_may_have_changed();
                 }
             }
             let now = Instant::now();
@@ -1264,6 +1274,34 @@ impl Panes {
             *seen = Some(now);
         }
         self.workspaces_changed();
+    }
+
+    /// Has `told` called whenever the pane that has the keyboard in the window the user
+    /// works in may be another. It is called between two changes to the layout, and must
+    /// not wait for anything.
+    pub fn when_focus_changed(&self, told: impl Fn() + Send + Sync + 'static) {
+        lock(&self.focus_told).push(Box::new(told));
+    }
+
+    /// The pane that has the keyboard in the window the user works in, if it has one.
+    pub fn working_pane(&self) -> Option<PaneId> {
+        self.focused_pane(self.focused_window()?)
+    }
+
+    /// Tells those who listen that the focus changed, if the pane that has the keyboard
+    /// in the window the user works in is not the one it was.
+    fn focus_may_have_changed(&self) {
+        let now = self.working_pane();
+        {
+            let mut seen = lock(&self.focus_seen);
+            if *seen == Some(now) {
+                return;
+            }
+            *seen = Some(now);
+        }
+        for told in lock(&self.focus_told).iter() {
+            told();
+        }
     }
 
     /// Tells those who listen that the workspaces changed.
@@ -1592,6 +1630,36 @@ impl Panes {
             })
             .await?;
         Ok(())
+    }
+
+    /// Folds away or opens the side of a window that holds a panel. Says whether the
+    /// window has the panel at any side: if not, nothing is done.
+    pub async fn toggle_panel(&self, window: WindowId, id: &str) -> Result<bool, CommandError> {
+        let panel = PanelId::new(id)
+            .map_err(|why| CommandError::bad_request(format!("`{id}` is not a panel id: {why}")))?;
+        let area = self.workspace().window(window).and_then(|window| {
+            [Area::Left, Area::Right, Area::Bottom]
+                .into_iter()
+                .find(|side| {
+                    window
+                        .dock
+                        .area(*side)
+                        .panels
+                        .iter()
+                        .any(|found| found.id == panel)
+                })
+        });
+        let Some(area) = area else {
+            return Ok(false);
+        };
+        self.layout
+            .apply_core(Intent::PanelToggle {
+                window,
+                area,
+                on: None,
+            })
+            .await?;
+        Ok(true)
     }
 
     /// Puts the list of tabs where the configuration says it goes, in every window: in

@@ -62,6 +62,13 @@ export interface LumeBase {
   readonly panes: {
     /** The same as `sessions.onEvent`: what the panes' sessions report. */
     onEvent(listener: (report: SessionReport) => void): Disposable;
+    /**
+     * Hears when another pane has the keyboard in the window the user works in, or the
+     * window they work in is another: the listener is given it as `panes.focused`
+     * gives it, or null. Of changes that come faster than it hears them, only the
+     * latest is given. Needs the `workspace.read` permission.
+     */
+    onFocus(listener: (focused: FocusedPane | null) => void): Disposable;
   };
   readonly panels: {
     /**

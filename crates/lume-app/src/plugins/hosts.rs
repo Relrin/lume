@@ -10,7 +10,7 @@ use std::sync::{Arc, PoisonError};
 
 use lume_plugin::permissions::Kind;
 use lume_plugin_api::types::{
-    HostEntry, HostKind, HostSession, HostState, HostsShow, MachineKind, Topic,
+    FocusedPane, HostEntry, HostKind, HostSession, HostState, HostsShow, MachineKind, Topic,
 };
 use lume_plugin_api::{ApiError, ErrorCode};
 use lume_plugin_runtime::Plugin;
@@ -18,7 +18,7 @@ use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
 
-use super::calls::from_command;
+use super::calls::{from_command, workspaces_of_panes};
 use super::{Plugins, allows, api_error};
 
 /// What this machine is called among the hosts.
@@ -112,6 +112,37 @@ impl Plugins {
             }
         };
         done.map_err(from_command)
+    }
+
+    /// The pane that has the keyboard in the window the user works in, as a plugin is
+    /// given it.
+    pub(super) fn focused_pane(&self) -> Option<FocusedPane> {
+        let services = self.services()?;
+        let panes = &services.panes;
+        let pane = panes.working_pane()?;
+        let workspace = workspaces_of_panes(&panes.workspace()).remove(&pane);
+        Some(FocusedPane {
+            pane: pane.to_string(),
+            workspace,
+            session: panes.session_of(pane).map(|key| key.session.to_string()),
+        })
+    }
+
+    /// Tells plugins that listen for it which pane has the keyboard, if that is not
+    /// what they were last told.
+    pub(crate) fn tell_focus(&self) {
+        if !self.anyone_listens(Topic::Focus) {
+            return;
+        }
+        let Ok(now) = serde_json::to_value(self.focused_pane()) else {
+            return;
+        };
+        if !changed(&self.told_focus, &now) {
+            return;
+        }
+        for plugin in self.listening(Topic::Focus) {
+            plugin.latest("focus", now.clone());
+        }
     }
 
     /// Tells plugins that listen for it what the workspaces are, if that is not what

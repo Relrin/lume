@@ -756,7 +756,7 @@ not-a-setting = 1
             themes: vec![theme],
             keys: vec![PluginBinding {
                 plugin: "acme.meters".to_owned(),
-                keys: "ctrl+shift+y".to_owned(),
+                keys: Some("ctrl+shift+y".to_owned()),
                 macos: None,
                 command: "acme.meters.refresh".to_owned(),
                 args: Value::Null,

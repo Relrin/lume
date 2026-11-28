@@ -268,7 +268,8 @@ pub struct CursorEffectOut {
 #[derive(Clone, Debug, PartialEq)]
 pub struct KeyOut {
     pub plugin: String,
-    pub key: String,
+    /// The keys on every machine, if it has a key off a Mac.
+    pub key: Option<String>,
     pub macos: Option<String>,
     pub command: String,
     pub args: Value,
@@ -645,7 +646,8 @@ pub fn build(installs: &[Install<'_>], commands: &dyn Commands, read: &mut Read)
                     local,
                     format!(
                         "the key {} is not bound: {} is not installed",
-                        binding.key, binding.command
+                        binding.written(),
+                        binding.command
                     ),
                 );
                 continue;
@@ -657,7 +659,7 @@ pub fn build(installs: &[Install<'_>], commands: &dyn Commands, read: &mut Read)
                     local,
                     format!(
                         "the key {} is not bound: plugins may not run {command}",
-                        binding.key
+                        binding.written()
                     ),
                 );
                 continue;

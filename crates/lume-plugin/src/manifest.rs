@@ -368,8 +368,10 @@ fn yes() -> bool {
 #[derive(Clone, Debug, PartialEq, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Keybinding {
-    /// The keys, as in `ctrl+shift+m`, or a sequence of chords.
-    pub key: String,
+    /// The keys, as in `ctrl+shift+m`, or a sequence of chords. Left out with `macos`
+    /// given, the command has a key on a Mac only.
+    #[serde(default)]
+    pub key: Option<String>,
     /// The keys on a Mac, where they differ.
     #[serde(default)]
     pub macos: Option<String>,
@@ -381,6 +383,17 @@ pub struct Keybinding {
     /// When the key holds, as in the configuration's keybindings.
     #[serde(default)]
     pub when: Option<String>,
+}
+
+impl Keybinding {
+    /// The keys, as a message names them: those for every machine, or else those for a
+    /// Mac.
+    pub fn written(&self) -> &str {
+        self.key
+            .as_deref()
+            .or(self.macos.as_deref())
+            .unwrap_or_default()
+    }
 }
 
 /// An item of a menu, or a submenu.
@@ -1234,7 +1247,10 @@ impl Contributes {
 
         for (index, binding) in self.keybindings.iter().enumerate() {
             let key = format!("contributes.keybindings[{index}]");
-            for keys in std::iter::once(&binding.key).chain(binding.macos.as_ref()) {
+            if binding.key.is_none() && binding.macos.is_none() {
+                p.say(format!("{key}: says no keys: give `key`, `macos` or both"));
+            }
+            for keys in binding.key.iter().chain(binding.macos.as_ref()) {
                 if let Err(problem) = lume_config::KeySequence::parse(keys) {
                     p.say(format!("{key}: `{keys}`: {problem}"));
                 }
@@ -2647,6 +2663,17 @@ name = "latest"
             ),
             "ctrl+nope",
         );
+        says(
+            &manifest("[[contributes.keybindings]]\ncommand = \"lume.tab.new\"\n"),
+            "says no keys",
+        );
+        let mac_only = Manifest::parse(&format!(
+            "{MINIMAL}[[contributes.keybindings]]\nmacos = \"cmd+b\"\ncommand = \"lume.tab.new\"\n"
+        ))
+        .unwrap();
+        let binding = &mac_only.contributes.keybindings[0];
+        assert_eq!(binding.key, None);
+        assert_eq!(binding.written(), "cmd+b");
     }
 
     #[test]

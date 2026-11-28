@@ -406,8 +406,12 @@
           "type": "string"
         },
         "key": {
-          "description": "The keys, as in `ctrl+shift+m`, or a sequence of chords.",
-          "type": "string"
+          "default": null,
+          "description": "The keys, as in `ctrl+shift+m`, or a sequence of chords. Left out with `macos`\ngiven, the command has a key on a Mac only.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "macos": {
           "default": null,
@@ -427,7 +431,6 @@
         }
       },
       "required": [
-        "key",
         "command"
       ],
       "type": "object"

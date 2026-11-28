@@ -175,6 +175,16 @@ impl Services {
         if id.starts_with(rex::commands::PREFIX) {
             return rex::commands::run(self, window, id, args, asker).await;
         }
+        if id == "lume.panel.toggle"
+            && let Some(panel) = args.get("panel").and_then(Value::as_str)
+        {
+            // A panel that is in the window has its side folded away or opened; one that
+            // is not is shown.
+            if self.panes.toggle_panel(window, panel).await? {
+                return Ok(());
+            }
+            return self.plugin_panel(window, true, args).await;
+        }
         if matches!(id, "lume.panel.show" | "lume.panel.close") {
             return self
                 .plugin_panel(window, id == "lume.panel.show", args)

@@ -22,6 +22,7 @@ const tries = {
   "workspace.current": () => lume.workspace.current(),
   "workspace.root": () => lume.workspace.root(),
   "workspace.list": () => lume.workspace.list(),
+  "panes.focused": () => lume.panes.focused(),
   "hosts.list": () => lume.hosts.list(),
   "hosts.show": () => lume.hosts.show("rex:nowhere"),
   "layout.apply": () => lume.layout.apply({ type: "focus", target: { type: "pane", pane: "p1" } }),

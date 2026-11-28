@@ -319,6 +319,8 @@ pub enum Topic {
     /// The machines sessions are on: a server connected, lost or reached faster, a
     /// session begun or ended on one.
     Hosts,
+    /// The pane that has the keyboard in the window the user works in.
+    Focus,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, JsonSchema)]
@@ -875,6 +877,18 @@ pub struct WorkspaceListed {
     /// Whether it is the workspace in use: the one of the tab on show in the window the
     /// user works in.
     pub current: bool,
+}
+
+/// The pane that has the keyboard in the window the user works in.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct FocusedPane {
+    pub pane: String,
+    /// The workspace its tab belongs to. A server's layout is no workspace's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+    /// The session it shows, if it is a terminal that has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
 }
 
 /// How a host is reached.
