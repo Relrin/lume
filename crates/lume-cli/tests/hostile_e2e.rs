@@ -489,11 +489,10 @@ fn whatever_a_server_does_the_window_and_what_is_the_users_own_stand() {
             );
         }
         if let Some(pages) = &pages {
+            // Still the page that was watched, not one loaded again since, or `asked`
+            // fails. The terminals' frames are no sign of it: over the WebSocket carrier
+            // they are not commands.
             let asked = asked(pages);
-            assert!(
-                asked.contains(&"carrier_send".to_owned()),
-                "the page is not watched, {when}: {asked:?}"
-            );
             let more: Vec<String> = asked
                 .into_iter()
                 .filter(|one| !SHOWING.contains(&one.as_str()))

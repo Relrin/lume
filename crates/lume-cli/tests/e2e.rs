@@ -284,6 +284,8 @@ fn every_shell_on_this_machine_runs_in_the_window() {
     let shells = shells();
     assert!(!shells.is_empty(), "no shell was found to test with");
     let app = App::start();
+    // Once the window is laid out: a size given to a pane before then would give way.
+    app.status_with_session();
     for shell in &shells {
         println!("exercising {}", shell.program);
         exercise(&app, shell);
@@ -346,6 +348,9 @@ fn a_shell_runs_in_the_window_over_the_webview_s_channel() {
 carrier = \"channel\"
 ",
     );
+    // The window lays itself out while it starts, and a size given to a pane before then
+    // gives way to the grid that fits it once it is laid out.
+    app.status_with_session();
     exercise(&app, &shell);
     app.quit();
 }
@@ -3337,8 +3342,17 @@ fn a_plugins_view_keeps_its_state_and_uses_its_plugins_streams() {
     assert!(log[at..].contains("reused true"), "{}", &log[at..]);
 
     // After the application was closed and started again, each view finds what it kept.
-    let kept: Vec<(String, String, Value)> = view_panes(&app.layout());
-    assert_eq!(kept.len(), 3, "{kept:?}");
+    // A view keeps its count as soon as it starts, and the layout has it a moment later:
+    // what is compared is read once every view's count is there.
+    let deadline = Instant::now() + START;
+    let kept: Vec<(String, String, Value)> = loop {
+        let views = view_panes(&app.layout());
+        if views.len() == 3 && views.iter().all(|(_, _, state)| state["count"].is_number()) {
+            break views;
+        }
+        assert!(Instant::now() < deadline, "the views' states: {views:?}");
+        std::thread::sleep(Duration::from_millis(200));
+    };
     app.ctl(&["command", "lume.workspace.save"]).ok("save");
     app.quit();
     let at = plugin_log_len(&home, "test.echo-view");

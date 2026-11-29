@@ -188,15 +188,22 @@ const WATCHED: &str = "(() => { \
 
 /// Begins to write down what the window's page asks the application for. From here on
 /// the clipboard and the browser of whoever runs the test are not reached.
+///
+/// The webview's debugging port may answer some time after the page has started a
+/// session, so the page is asked until it answers.
 pub fn watch(pages: &Pages) {
-    assert_eq!(page(pages, WATCHED), json!(true));
+    until("the window's page to be watched", || {
+        (page(pages, WATCHED) == json!(true)).then_some(())
+    });
 }
 
-/// What a watched page asked for since it was last looked at, each once.
+/// What a watched page asked for since it was last looked at, each once. A page that is
+/// no longer watched, as one that was loaded again, fails the test.
 pub fn asked(pages: &Pages) -> Vec<String> {
     let found = page(
         pages,
-        "(() => { const all = [...new Set(window.__asked)].sort(); \
+        "(() => { if (!Array.isArray(window.__asked)) return null; \
+         const all = [...new Set(window.__asked)].sort(); \
          window.__asked = []; return all; })()",
     );
     serde_json::from_value(found).expect("the page is watched")

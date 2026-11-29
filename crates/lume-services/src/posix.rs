@@ -84,6 +84,21 @@ const LEADER: &str = "if command -v setsid >/dev/null 2>&1; then G=setsid; \
 /// would ignore it too, and write for ever.
 const PIPE: &str = "trap : PIPE";
 
+/// Waits for the folder's lock, and ends the script with `gone` if the folder goes
+/// meanwhile. The lock is a file that the shell itself makes only where there is none
+/// (`set -C`), so whatever programs the machine has, one script holds it at a time.
+/// `mkdir` is not such a test everywhere: with the Rust coreutils that Ubuntu ships, of
+/// several that make the same folder at once more than one can say it made it.
+fn take_lock(gone: u8) -> String {
+    format!(
+        "until ( set -C; : > \"$d/lock\" ) 2>/dev/null; do [ -d \"$d\" ] || exit {gone}; \
+         sleep 0.01; done"
+    )
+}
+
+/// Lets go of the folder's lock.
+const GIVE_LOCK: &str = "rm -f \"$d/lock\"";
+
 /// The loop. `kill -s KILL --` is the one spelling every shell takes: dash answers
 /// `kill -9 --` with an error that ends the script. A script that waits for its turn to
 /// answer looks whether the folder is still there, or it would wait for ever.
@@ -101,16 +116,18 @@ fn looping() -> String {
         LEADER,
         "export G d",
         &format!("echo \"{GREETING} $(uname -n)\""),
-        "while read -r w i n t; do case $w in \
-         run) head -c \"$t\" > \"$d/$i.all\"; \
-         until mkdir \"$d/lock\" 2>/dev/null; do [ -d \"$d\" ] || exit 120; sleep 0.01; done; \
-         echo \"taken $i\"; rmdir \"$d/lock\"; \
-         dd if=\"$d/$i.all\" of=\"$d/$i.sh\" bs=\"$n\" count=1 2>/dev/null; \
-         tail -c \"+$((n + 1))\" \"$d/$i.all\" > \"$d/$i.in\"; rm -f \"$d/$i.all\"; \
-         sh \"$d/$i.sh\" < /dev/null & ;; \
-         end) : > \"$d/$i.end\"; [ -f \"$d/$i.pid\" ] && \
-         kill -s KILL -- \"-$(cat \"$d/$i.pid\")\" 2>/dev/null ;; \
-         esac; done",
+        &format!(
+            "while read -r w i n t; do case $w in \
+             run) head -c \"$t\" > \"$d/$i.all\"; \
+             {}; echo \"taken $i\"; {GIVE_LOCK}; \
+             dd if=\"$d/$i.all\" of=\"$d/$i.sh\" bs=\"$n\" count=1 2>/dev/null; \
+             tail -c \"+$((n + 1))\" \"$d/$i.all\" > \"$d/$i.in\"; rm -f \"$d/$i.all\"; \
+             sh \"$d/$i.sh\" < /dev/null & ;; \
+             end) : > \"$d/$i.end\"; [ -f \"$d/$i.pid\" ] && \
+             kill -s KILL -- \"-$(cat \"$d/$i.pid\")\" 2>/dev/null ;; \
+             esac; done",
+            take_lock(120)
+        ),
         "stop",
     ]
     .join("; ")
@@ -331,10 +348,10 @@ fn run_script(id: u64, asked: &Asked, max: usize) -> String {
         asked.script(|why| format!("echo {why} > \"$d/{id}.why\"")),
         asked.exec()
     );
+    let take = take_lock(0);
     format!(
         "mkfifo \"$d/{id}.pipe\" || {{ \
-         until mkdir \"$d/lock\" 2>/dev/null; do [ -d \"$d\" ] || exit 0; sleep 0.01; done; \
-         echo \"done {id} 1 0 0 failed\"; rmdir \"$d/lock\"; exit 1; }}\n\
+         {take}; echo \"done {id} 1 0 0 failed\"; {GIVE_LOCK}; exit 1; }}\n\
          {{ (ulimit -f {blocks}; exec cat > \"$d/{id}.out\"); cat > /dev/null; \
          : > \"$d/{id}.read\"; }} < \"$d/{id}.pipe\" 2> /dev/null &\n\
          $G sh -c {} < \"$d/{id}.in\" > \"$d/{id}.pipe\" 2> \"$d/{id}.err\"\n\
@@ -344,14 +361,14 @@ fn run_script(id: u64, asked: &Asked, max: usize) -> String {
          [ -e \"$d/{id}.late\" ] && {{ s=held; break; }}; \
          [ -d \"$d\" ] || exit 0; sleep 0.01; done\n\
          kill \"$t\" 2>/dev/null\n\
-         until mkdir \"$d/lock\" 2>/dev/null; do [ -d \"$d\" ] || exit 0; sleep 0.01; done\n\
+         {take}\n\
          [ -f \"$d/{id}.why\" ] && s=$(cat \"$d/{id}.why\")\n\
          o=$(($(wc -c < \"$d/{id}.out\"))); e=$(($(wc -c < \"$d/{id}.err\")))\n\
          [ \"$o\" -gt {keep} ] && o={keep}\n\
          [ \"$e\" -gt {keep} ] && e={keep}\n\
          echo \"done {id} $c $o $e $s\"\n\
          head -c \"$o\" \"$d/{id}.out\"; head -c \"$e\" \"$d/{id}.err\"\n\
-         rmdir \"$d/lock\"; rm -f \"$d/{id}\".*\n",
+         {GIVE_LOCK}; rm -f \"$d/{id}\".*\n",
         quote(&inner)
     )
 }
