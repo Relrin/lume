@@ -111,6 +111,34 @@ fn the_foreground_is_the_shell_then_its_program_then_the_shell_again() {
     );
 }
 
+/// A program that has just been started has its terminal under its own name from the
+/// first question on, and never under the name of the process that started it: the
+/// child is a copy of that process for a moment before it runs the program.
+#[cfg(unix)]
+#[test]
+fn a_program_just_started_is_named_as_itself_from_the_first_question() {
+    /// How many programs are started, each asked about at once.
+    const STARTS: usize = 20;
+    /// What `/bin/sh` may be, or may run, on the systems tested.
+    const SHELLS: [&str; 4] = ["sh", "bash", "dash", "zsh"];
+
+    for _ in 0..STARTS {
+        let session = Running::start(&common::quick_shell(), PtySize::cells(80, 24));
+        let probe = session
+            .pty
+            .foreground_probe()
+            .expect("this platform can say which program has a terminal");
+        let first = probe.foreground();
+        session.child.killer().kill().unwrap();
+        assert!(
+            wait_with_timeout(session.child, STEP_TIMEOUT).is_some(),
+            "the shell outlived a kill"
+        );
+        let first = first.expect("nothing has the terminal of a program just started");
+        assert!(SHELLS.contains(&first.name.as_str()), "{first:?}");
+    }
+}
+
 #[test]
 fn a_probe_kept_after_its_terminal_is_gone_says_nothing() {
     let session = Running::start(&common::quick_shell(), PtySize::cells(80, 24));

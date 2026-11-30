@@ -49,6 +49,7 @@ const STATE_DIR_VARIABLE: &str = "LUME_STATE_DIR";
 pub struct PrivateDirs {
     config: PathBuf,
     state: PathBuf,
+    webview: PathBuf,
 }
 
 impl PrivateDirs {
@@ -62,6 +63,7 @@ impl PrivateDirs {
         let dirs = Self {
             config: base.join("config"),
             state: base.join("state"),
+            webview: base.join("webview"),
         };
         for dir in [&dirs.config, &dirs.state] {
             std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
@@ -72,6 +74,12 @@ impl PrivateDirs {
     /// Where an application that uses these folders keeps what it writes.
     pub fn state_dir(&self) -> &Path {
         &self.state
+    }
+
+    /// Where the webview of an application that uses these folders keeps its data, when
+    /// the application is told to keep it apart. The webview makes the folder.
+    pub fn webview_dir(&self) -> &Path {
+        &self.webview
     }
 
     /// The settings file of an application that uses these folders.

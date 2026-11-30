@@ -42,7 +42,7 @@ use crate::control::Shell;
 use crate::state::AppState;
 use crate::tuning::{
     BOUNDS_DEBOUNCE, HIDDEN_VIEW_VARIABLE, SETTINGS_SECTION_MAX_BYTES, SETTINGS_WINDOW_MIN_SIZE,
-    SETTINGS_WINDOW_SIZE, TITLE_MAX_BYTES, asked_limit,
+    SETTINGS_WINDOW_SIZE, TITLE_MAX_BYTES, asked_limit, asked_webview_folder,
 };
 
 /// The label of the window that shows no terminals: the webview report, or a test
@@ -157,6 +157,9 @@ fn described(app: &AppHandle) -> Result<tauri::utils::config::WindowConfig, Stri
 ///
 /// The first part keeps what the webview is otherwise started with: no mini menu over
 /// selected text, no PDF viewer of its own, no SmartScreen lookups of addresses.
+///
+/// A test of a debug build may also have the browser open its debugging port (see
+/// [`crate::tuning::WEBVIEW_FOLDER_VARIABLE`]).
 pub fn browser_args() -> String {
     let mut args = String::from(
         "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,\
@@ -173,7 +176,23 @@ pub fn browser_args() -> String {
     if let Some(port) = crate::carrier_ws::listening_port() {
         args.push_str(&format!(";127.0.0.1:{port}"));
     }
+    if asked_webview_folder().is_some() {
+        args.push_str(" --remote-debugging-port=0");
+    }
     args
+}
+
+/// Has a window's webview start as every webview of the application does: with
+/// [`browser_args`], and with its data in the folder a test named, if one did. The
+/// webviews share one browser, which takes no webview that asks for another start.
+fn started_alike(
+    builder: WebviewWindowBuilder<'_, tauri::Wry, AppHandle>,
+) -> WebviewWindowBuilder<'_, tauri::Wry, AppHandle> {
+    let builder = builder.additional_browser_args(&browser_args());
+    match asked_webview_folder() {
+        Some(folder) => builder.data_directory(folder),
+        None => builder,
+    }
 }
 
 /// Keeps a window's title the title of its page. The page names its document after
@@ -192,8 +211,7 @@ pub fn open(app: &App, mode: Mode) -> Result<WebviewWindow, Box<dyn std::error::
     if matches!(mode, Mode::Harness(_)) {
         described.url = WebviewUrl::App(HARNESS_PAGE.into());
     }
-    let window = WebviewWindowBuilder::from_config(app.handle(), &described)?
-        .additional_browser_args(&browser_args())
+    let window = started_alike(WebviewWindowBuilder::from_config(app.handle(), &described)?)
         .on_document_title_changed(follow_title)
         .build()?;
     Ok(window)
@@ -362,9 +380,8 @@ impl WindowShell {
         described.min_width = Some(f64::from(SETTINGS_WINDOW_MIN_SIZE.0));
         described.min_height = Some(f64::from(SETTINGS_WINDOW_MIN_SIZE.1));
         // Shown once it is where it belongs, so it is not seen to jump there.
-        let builder = WebviewWindowBuilder::from_config(&self.app, &described)?
-            .additional_browser_args(&browser_args())
-            .visible(false);
+        let builder =
+            started_alike(WebviewWindowBuilder::from_config(&self.app, &described)?).visible(false);
         let opened = self.with_title_bar(builder).build()?;
         set_corners(&opened, self.config.current().config.window.corners);
 
@@ -435,8 +452,7 @@ impl WindowShell {
         // there while the webview starts; one that cannot is shown once it is placed,
         // so that it is not seen to jump there.
         let early = early_place(placement.as_ref(), &screens);
-        let mut builder = WebviewWindowBuilder::from_config(&self.app, &described)?
-            .additional_browser_args(&browser_args())
+        let mut builder = started_alike(WebviewWindowBuilder::from_config(&self.app, &described)?)
             .on_document_title_changed(follow_title);
         // Read by the page where it lets go of a view that is out of sight.
         if let Some(limit) = asked_limit(HIDDEN_VIEW_VARIABLE) {

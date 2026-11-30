@@ -39,6 +39,10 @@ const READ_POLL_MS: libc::c_int = 100;
 /// ended by force.
 const KILL_WAIT: Duration = Duration::from_secs(3);
 
+/// How long starting a program waits at most for the child to run it. Running it takes
+/// a few milliseconds; a child that takes longer is handed out all the same.
+const EXEC_WAIT: Duration = Duration::from_secs(2);
+
 pub(crate) struct UnixPtySystem;
 
 fn invalid(what: impl Into<String>) -> io::Error {
@@ -133,6 +137,13 @@ impl PtySystem for UnixPtySystem {
             .and_then(|pid| libc::pid_t::try_from(pid).ok())
             .filter(|&pid| pid > 1)
             .ok_or_else(|| io::Error::other("the child has no process id"))?;
+        // The child is started as a copy of this process that then runs the program.
+        // `portable-pty` has the copy close every descriptor but the first three before
+        // it runs the program, the one the standard library waits on to learn that the
+        // program runs among them, so the call above may return while the child is
+        // still that copy. The terminal is already the child's by then: asked which
+        // program has it, it would name this one. So the child is waited for here.
+        until_running(pid);
         let master = MasterPty::as_raw_fd(&*pair.master)
             .ok_or_else(|| io::Error::other("the terminal has no descriptor"))?;
         let exited = Arc::new(AtomicBool::new(false));
@@ -166,6 +177,68 @@ fn program_exists(program: &OsStr, cwd: &Path, path: Option<&OsStr>) -> bool {
     path.is_some_and(|path| {
         std::env::split_paths(path).any(|dir| executable(&cwd.join(dir).join(given)))
     })
+}
+
+/// Waits, for [`EXEC_WAIT`] at most, until the child `pid` runs the program it was
+/// started for, or has ended without running it.
+fn until_running(pid: libc::pid_t) {
+    let deadline = Instant::now() + EXEC_WAIT;
+    while still_a_copy(pid) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// The mark the kernel keeps on a process that was started as a copy of another and has
+/// run no program of its own since (`PF_FORKNOEXEC`), among the flags of its `stat`.
+#[cfg(any(target_os = "linux", target_os = "android", test))]
+const FORKED_WITHOUT_EXEC: u32 = 0x40;
+
+/// Whether a process is still the copy of another it was started as: running, and not
+/// yet running a program of its own. A process that cannot be looked at is not waited
+/// for.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn still_a_copy(pid: libc::pid_t) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| copy_by_stat(&stat))
+}
+
+/// Whether the `stat` line of a process says it is still a copy of another.
+#[cfg(any(target_os = "linux", target_os = "android", test))]
+fn copy_by_stat(stat: &str) -> bool {
+    // The name is in brackets and may hold spaces and brackets of its own, so the fields
+    // are counted from the last closing bracket: the state, then the parent, the group,
+    // the session, the terminal, the terminal's foreground group and the flags.
+    let Some((_, fields)) = stat.rsplit_once(')') else {
+        return false;
+    };
+    let mut fields = fields.split_whitespace();
+    let ended = matches!(fields.next(), Some("Z" | "X" | "x"));
+    let flags = fields.nth(5).and_then(|flags| flags.parse::<u32>().ok());
+    !ended && flags.is_some_and(|flags| flags & FORKED_WITHOUT_EXEC != 0)
+}
+
+/// Whether a process is still the copy of another it was started as: running, and not
+/// yet running a program of its own. A process that cannot be looked at is not waited
+/// for.
+#[cfg(target_os = "macos")]
+fn still_a_copy(pid: libc::pid_t) -> bool {
+    /// What the kernel says of a process that has run a program of its own since it
+    /// was started (`PROC_FLAG_EXEC`). A copy does not take it over from its original.
+    const RAN_A_PROGRAM: u32 = 0x4000;
+
+    // SAFETY: plain data for which all-zero is a valid value.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    // SAFETY: the buffer is valid for the length given, which is the size of the
+    // structure this flavour of the call fills in.
+    let written =
+        unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+    written == size && info.pbi_status != libc::SZOMB && info.pbi_flags & RAN_A_PROGRAM == 0
+}
+
+/// On systems this crate has no way of asking, a child is taken to run its program.
+#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos")))]
+fn still_a_copy(_pid: libc::pid_t) -> bool {
+    false
 }
 
 /// A second descriptor for the same terminal, closed on exec so children never get it.
@@ -543,6 +616,60 @@ mod tests {
         assert_eq!(
             name_from("gnome-terminal-\n", Some("/usr/bin/python3")),
             "gnome-terminal-"
+        );
+    }
+
+    #[test]
+    fn a_stat_line_says_whether_its_process_is_still_a_copy() {
+        // The name may hold spaces and brackets of its own.
+        let copy = "4242 (a (b) c) S 1 4242 4242 34816 4242 4194368 120 0 0 0";
+        assert!(copy_by_stat(copy));
+        // The same process once it runs a program of its own.
+        let running = "4242 (sh) S 1 4242 4242 34816 4242 4194304 120 0 0 0";
+        assert!(!copy_by_stat(running));
+        // One that ended without running anything is not waited for.
+        let ended = "4242 (a (b) c) Z 1 4242 4242 34816 4242 4194368 120 0 0 0";
+        assert!(!copy_by_stat(ended));
+        assert!(!copy_by_stat("4242 (sh) S 1"));
+        assert!(!copy_by_stat("not a stat line"));
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+    #[test]
+    fn a_copy_of_this_process_is_one_until_it_ends() {
+        assert!(
+            !still_a_copy(std::process::id() as libc::pid_t),
+            "this process is taken for a copy that runs nothing of its own"
+        );
+
+        // SAFETY: takes no pointers. The copy only waits to be ended, which is safe in a
+        // copy of a process that has other threads.
+        let pid = unsafe { libc::fork() };
+        assert!(pid >= 0, "{}", io::Error::last_os_error());
+        if pid == 0 {
+            loop {
+                // SAFETY: takes no pointers, and is safe to call in such a copy.
+                unsafe { libc::pause() };
+            }
+        }
+        let copy = still_a_copy(pid);
+        // SAFETY: takes no pointers; `pid` is the copy just started, not yet waited for.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while still_a_copy(pid) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let ended = !still_a_copy(pid);
+        let mut status = 0;
+        // SAFETY: `status` is valid for writing, and `pid` is a child of this process.
+        unsafe { libc::waitpid(pid, &mut status, 0) };
+        assert!(
+            copy,
+            "a copy that runs nothing of its own is not seen as one"
+        );
+        assert!(
+            ended,
+            "a copy that has ended is still taken for a running one"
         );
     }
 }

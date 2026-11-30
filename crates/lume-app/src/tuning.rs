@@ -1,5 +1,6 @@
 //! The application's tuning values. Each is defined here and nowhere else.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 /// How long a session waits for a new page after the page showing it went away.
@@ -276,4 +277,28 @@ pub fn asked_limit(variable: &str) -> Option<Duration> {
     }
     let asked = std::env::var(variable).ok()?;
     asked.parse().ok().map(Duration::from_millis)
+}
+
+/// What names the folder a test keeps the webview's data in, when it drives or looks
+/// into the page through the webview's debugging port. The webview's browser then opens
+/// that port, on a number of its own choosing, and writes the number on the first line
+/// of `EBWebView/DevToolsActivePort` in that folder. Only WebView2 has such a port.
+///
+/// WebView2 also takes browser arguments from a variable of its own
+/// (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`), but not in a program run with an
+/// administrator's rights, as every program on a Windows runner of GitHub Actions is;
+/// what the application asks for itself it takes all the same.
+pub const WEBVIEW_FOLDER_VARIABLE: &str = "LUME_TEST_WEBVIEW_FOLDER";
+
+/// The folder a test of a debug build asked the webview to keep its data in, with its
+/// debugging port open. A release build has no such thing: the variable would let
+/// whoever sets the environment of an application run with an administrator's rights
+/// reach into its pages, which is what WebView2 keeps its own variable from doing.
+pub fn asked_webview_folder() -> Option<PathBuf> {
+    if !cfg!(debug_assertions) || !cfg!(windows) {
+        return None;
+    }
+    std::env::var_os(WEBVIEW_FOLDER_VARIABLE)
+        .filter(|folder| !folder.is_empty())
+        .map(PathBuf::from)
 }

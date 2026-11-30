@@ -7,13 +7,15 @@
 //!
 //! WebDriver for the application is provided by `tauri-driver`, which must be on the
 //! search path together with the webview's own driver. It exists for Windows and Linux.
+//! On Linux the driver starts the application; on Windows the application is started
+//! here and the driver attaches to its webview (see [`Application`]).
 //!
 //! While the window is there it is also photographed, with two panes, once in the dark
 //! look and once in the light. The pictures are kept for people to look at; nothing
 //! compares them, since two machines never draw a window quite alike.
 
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -50,6 +52,13 @@ const KEY_SHOWN_WAIT: Duration = Duration::from_secs(2);
 /// How long the screen must stay as it is before a key is pressed to see it change.
 const SCREEN_STEADY: Duration = Duration::from_millis(300);
 
+/// How long the application started here is given to quit by itself once asked to.
+const QUIT_WAIT: Duration = Duration::from_secs(15);
+
+/// What has a debug build of the application keep its webview's data in a folder and
+/// open the webview's debugging port, writing which port it opened into that folder.
+const WEBVIEW_FOLDER_VARIABLE: &str = "LUME_TEST_WEBVIEW_FOLDER";
+
 /// The driver's process, ended when this is dropped.
 struct Driver(Child);
 
@@ -57,6 +66,81 @@ impl Drop for Driver {
     fn drop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
+    }
+}
+
+/// The application, started here rather than by the driver, and ended when this is
+/// dropped if it has not ended by itself.
+///
+/// The driver starts a WebView2 application by handing it a debugging port in
+/// WebView2's own variable, and waits for the webview to say which port it opened. A
+/// program run with an administrator's rights ignores that variable, and every program
+/// on a Windows runner of GitHub Actions runs with those rights: there the driver waited
+/// for a port that was never opened. So on Windows the application is started here and
+/// asks its webview for the port itself, and the driver attaches to that port.
+struct Application {
+    process: Child,
+    /// The folder the webview keeps its data in, and writes its port into.
+    webview: PathBuf,
+}
+
+impl Application {
+    fn start(app: &Path, endpoint: &str, dirs: &PrivateDirs) -> Result<Self> {
+        let webview = dirs.webview_dir().to_path_buf();
+        let printed = std::fs::File::create(app_console())
+            .with_context(|| format!("creating {}", app_console().display()))?;
+        let mut command = Command::new(app);
+        command
+            .arg(format!("--endpoint={endpoint}"))
+            .env(WEBVIEW_FOLDER_VARIABLE, &webview)
+            .stdin(Stdio::null())
+            .stdout(printed.try_clone()?)
+            .stderr(printed);
+        for_the_application(&mut command, dirs);
+        let process = command
+            .spawn()
+            .with_context(|| format!("starting {}", app.display()))?;
+        Ok(Self { process, webview })
+    }
+
+    /// The debugging port the webview opened, once it has written which.
+    fn debugging_port(&mut self) -> Result<u16> {
+        let said = self.webview.join("EBWebView").join("DevToolsActivePort");
+        let deadline = Instant::now() + START_TIMEOUT;
+        loop {
+            // The port is the first line. A file read while it is written may not hold
+            // it yet.
+            let port = std::fs::read_to_string(&said)
+                .ok()
+                .and_then(|text| text.lines().next()?.trim().parse::<u16>().ok())
+                .filter(|&port| port != 0);
+            if let Some(port) = port {
+                return Ok(port);
+            }
+            if let Some(status) = self.process.try_wait()? {
+                bail!("the application ended ({status}) before its webview opened a port");
+            }
+            if Instant::now() > deadline {
+                bail!(
+                    "the application's webview opened no debugging port: {} is not there",
+                    said.display()
+                );
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+impl Drop for Application {
+    fn drop(&mut self) {
+        // It has been asked to quit and end its sessions by now. Ending it by force
+        // would leave its shells running, so it is given the time to do so.
+        let deadline = Instant::now() + QUIT_WAIT;
+        while matches!(self.process.try_wait(), Ok(None)) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let _ = self.process.kill();
+        let _ = self.process.wait();
     }
 }
 
@@ -75,6 +159,36 @@ fn app_log() -> PathBuf {
     out_dir().join("lume-gui.log")
 }
 
+/// What the application prints, when it is started here.
+fn app_console() -> PathBuf {
+    out_dir().join("lume-gui-console.log")
+}
+
+/// All there is to go by when a session does not start.
+fn what_was_said() -> String {
+    let mut said = format!(
+        "--- what the driver said\n{}\n--- what the application logged\n{}",
+        tail(&driver_log()),
+        tail(&app_log())
+    );
+    if app_console().exists() {
+        said.push_str(&format!(
+            "\n--- what the application printed\n{}",
+            tail(&app_console())
+        ));
+    }
+    said
+}
+
+/// Has the application, or the driver that starts it, use folders of its own, so the test
+/// touches nothing of the user's, and keep a log.
+fn for_the_application(command: &mut Command, dirs: &PrivateDirs) {
+    dirs.apply(command);
+    command
+        .env("LUME_LOG", "debug")
+        .env("LUME_LOG_FILE", app_log());
+}
+
 /// The last lines of a file, or a word that there is none.
 fn tail(path: &Path) -> String {
     const LINES: usize = 30;
@@ -89,16 +203,13 @@ fn tail(path: &Path) -> String {
 
 fn start_driver() -> Result<(Driver, PrivateDirs)> {
     let mut command = Command::new("tauri-driver");
-    // The application is started by the driver and takes the driver's environment: it
-    // is given folders of its own, so the test touches nothing of the user's, and a log.
+    // An application the driver starts takes the driver's environment.
     let dirs = PrivateDirs::fresh("smoke")?;
-    dirs.apply(&mut command);
     std::fs::create_dir_all(out_dir())
         .with_context(|| format!("creating {}", out_dir().display()))?;
     let _ = std::fs::remove_file(app_log());
-    command
-        .env("LUME_LOG", "debug")
-        .env("LUME_LOG_FILE", app_log());
+    let _ = std::fs::remove_file(app_console());
+    for_the_application(&mut command, &dirs);
     // On Windows the webview's driver is found through the variable the runner images
     // set, when it is not on the search path.
     if let Some(dir) = std::env::var_os("EdgeWebDriver") {
@@ -329,40 +440,59 @@ fn ctl(lume: &Path, endpoint: &str, args: &[&str]) -> Result<Value> {
     Ok(answer)
 }
 
+/// Starts a WebDriver session with the application, and says its id. With an
+/// application started here the driver attaches to its webview; without one the driver
+/// starts the application.
+fn start_session(app: &Path, endpoint: &str, started: Option<&mut Application>) -> Result<String> {
+    let capabilities = match started {
+        Some(application) => {
+            let port = application.debugging_port()?;
+            json!({
+                "browserName": "webview2",
+                "ms:edgeChromium": true,
+                "ms:edgeOptions": { "debuggerAddress": format!("127.0.0.1:{port}") },
+            })
+        }
+        None => json!({
+            "browserName": "wry",
+            "tauri:options": {
+                "application": app,
+                // One argument: the webview's driver passes each on as a switch of its
+                // own, so a separate value would become one.
+                "args": [format!("--endpoint={endpoint}")],
+            },
+        }),
+    };
+    let session = post(
+        "/session",
+        json!({ "capabilities": { "alwaysMatch": capabilities } }),
+    )?;
+    Ok(session["sessionId"]
+        .as_str()
+        .ok_or_else(|| anyhow!("WebDriver started no session: {session}"))?
+        .to_owned())
+}
+
 /// Starts the application under WebDriver, types a command and waits to see it.
 pub fn run() -> Result<()> {
     let app = suites::app(Profile::Debug)?;
     let lume = suites::lume(Profile::Debug)?;
     let endpoint = format!("smoke-{}", std::process::id());
     let (_driver, dirs) = start_driver()?;
+    // Dropped before the driver: it is asked to quit below, and given the time to.
+    let mut application = if cfg!(windows) {
+        Some(Application::start(&app, &endpoint, &dirs)?)
+    } else {
+        None
+    };
 
-    let session = post(
-        "/session",
-        json!({
-            "capabilities": {
-                "alwaysMatch": {
-                    "browserName": "wry",
-                    "tauri:options": {
-                        "application": app,
-                        // One argument: the webview's driver passes each on as a
-                        // switch of its own, so a separate value would become one.
-                        "args": [format!("--endpoint={endpoint}")],
-                    },
-                },
-            },
-        }),
-    )
-    .with_context(|| {
-        format!(
-            "--- what the driver said\n{}\n--- what the application logged\n{}",
-            tail(&driver_log()),
-            tail(&app_log())
-        )
-    })?;
-    let id = session["sessionId"]
-        .as_str()
-        .ok_or_else(|| anyhow!("WebDriver started no session: {session}"))?
-        .to_owned();
+    let id = match start_session(&app, &endpoint, application.as_mut()) {
+        Ok(id) => id,
+        Err(error) => {
+            let _ = ctl(&lume, &endpoint, &["command", "lume.app.quit-end-sessions"]);
+            return Err(error.context(what_was_said()));
+        }
+    };
 
     let typed = (|| -> Result<()> {
         // A shell of the test's own, started without the history a user's shell keeps of
