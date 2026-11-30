@@ -227,6 +227,7 @@ impl WsServer {
 
         let (outgoing, mut frames) = mpsc::unbounded_channel();
         let carrier = self.state.open(&label, Arc::new(WsCarrier(outgoing))).await;
+        tracing::debug!(label, carrier, "a page's carrier opened over the WebSocket");
         let opened = (self.on_open)(&label, carrier).to_string();
         // What the page is told goes ahead of any frame.
         if sink.send(Message::Text(opened.into())).await.is_err() {

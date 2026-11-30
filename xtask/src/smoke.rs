@@ -43,6 +43,13 @@ const LOOK_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long the window is left to draw its terminals in a new look before the picture.
 const LOOK_SETTLE: Duration = Duration::from_millis(500);
 
+/// How long a key pressed in the window is given to show on the screen before it is
+/// taken to have gone nowhere and is pressed again.
+const KEY_SHOWN_WAIT: Duration = Duration::from_secs(2);
+
+/// How long the screen must stay as it is before a key is pressed to see it change.
+const SCREEN_STEADY: Duration = Duration::from_millis(300);
+
 /// The driver's process, ended when this is dropped.
 struct Driver(Child);
 
@@ -265,6 +272,49 @@ fn typing(text: &str) -> Value {
     json!({ "actions": [{ "type": "key", "id": "keyboard", "actions": keys }] })
 }
 
+/// The lines on the screen of the pane that has the keyboard.
+fn screen(lume: &Path, endpoint: &str) -> Result<Value> {
+    Ok(ctl(lume, endpoint, &["capture"])?["lines"].clone())
+}
+
+/// The screen once it has stopped changing for a moment.
+fn steady_screen(lume: &Path, endpoint: &str, deadline: Instant) -> Result<Value> {
+    let mut last = screen(lume, endpoint)?;
+    loop {
+        std::thread::sleep(SCREEN_STEADY);
+        let now = screen(lume, endpoint)?;
+        if now == last || Instant::now() > deadline {
+            return Ok(now);
+        }
+        last = now;
+    }
+}
+
+/// Presses Enter in the window until the shell answers it on the screen.
+///
+/// The window lays itself out and puts the new session in its pane a moment after the
+/// session has started, and keys pressed before then go nowhere: the shell's output
+/// reaches the screen read through `lume ctl` without the page. Enter is one key, so
+/// a press that is lost leaves nothing half typed, and an empty line costs the shell
+/// nothing but a fresh prompt.
+fn until_keys_arrive(lume: &Path, endpoint: &str, session: &str) -> Result<()> {
+    let deadline = Instant::now() + START_TIMEOUT;
+    loop {
+        let before = steady_screen(lume, endpoint, deadline)?;
+        post(&format!("/session/{session}/actions"), typing(ENTER))?;
+        let pressed = Instant::now();
+        while pressed.elapsed() < KEY_SHOWN_WAIT {
+            if screen(lume, endpoint)? != before {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if Instant::now() > deadline {
+            bail!("the window took no keys: Enter never reached the shell");
+        }
+    }
+}
+
 fn ctl(lume: &Path, endpoint: &str, args: &[&str]) -> Result<Value> {
     let output = Command::new(lume)
         .args(["ctl", "--endpoint", endpoint, "--timeout", "30"])
@@ -338,6 +388,7 @@ pub fn run() -> Result<()> {
             }
             std::thread::sleep(Duration::from_millis(200));
         }
+        until_keys_arrive(&lume, &endpoint, &id)?;
         post(
             &format!("/session/{id}/actions"),
             typing(&format!("{TYPED}{ENTER}")),

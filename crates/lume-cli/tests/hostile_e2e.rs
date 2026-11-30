@@ -138,22 +138,8 @@ const PORT_WAIT: Duration = Duration::from_secs(15);
 fn application_with(settings: &str) -> (App, Option<Pages>) {
     if cfg!(windows) {
         let (app, pages) = application_to_drive(settings);
-        let deadline = Instant::now() + PORT_WAIT;
-        while Instant::now() < deadline {
-            let answers = pages.port().is_some_and(|port| {
-                let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-                std::net::TcpStream::connect_timeout(&address, Duration::from_millis(500)).is_ok()
-            });
-            if answers {
-                return (app, Some(pages));
-            }
-            std::thread::sleep(Duration::from_millis(200));
-        }
-        eprintln!(
-            "the webview's debugging port ({:?}) never answered: the page is not looked into",
-            pages.port()
-        );
-        return (app, None);
+        let answering = pages.answering(PORT_WAIT);
+        return (app, answering.then_some(pages));
     }
     let app = App::start_with(settings);
     app.status_with_session();

@@ -650,6 +650,31 @@ impl Pages {
         said.lines().next()?.trim().parse().ok()
     }
 
+    /// Whether the debugging port answers within `wait`. Some machines' webviews never
+    /// open it: on Windows runners of GitHub Actions the webview writes no port at all,
+    /// so a test there checks what it can without looking into the page.
+    pub fn answering(&self, wait: Duration) -> bool {
+        let deadline = Instant::now() + wait;
+        loop {
+            let answers = self.port().is_some_and(|port| {
+                let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+                std::net::TcpStream::connect_timeout(&address, Duration::from_millis(500)).is_ok()
+            });
+            if answers {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                eprintln!(
+                    "the webview's debugging port ({:?}) never answered: the page is not \
+                     looked into",
+                    self.port()
+                );
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
     /// The debugging port, waited for.
     fn port_now(&self) -> u16 {
         let deadline = Instant::now() + START;

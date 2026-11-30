@@ -200,6 +200,11 @@ pub async fn carrier_open(
 ) -> Result<Opened, CommandError> {
     let carrier = Arc::new(TauriChannelCarrier(channel));
     let opened = state.open(webview.label(), carrier).await;
+    tracing::debug!(
+        label = webview.label(),
+        carrier = opened,
+        "a page's carrier opened over the webview's channel"
+    );
     Ok(opened_carrier(
         webview.app_handle(),
         &state,

@@ -329,8 +329,9 @@ carrier = \"websocket\"
     let (app, pages) = application_in(home, endpoint, &[], &[]);
     // Once the window is laid out: a size given to a pane before then would give way.
     app.settled();
-    // The page can be watched only where it has a debugging port.
-    let watched = cfg!(windows);
+    // The page can be watched only where it has a debugging port, and not every
+    // machine's webview opens one.
+    let watched = cfg!(windows) && pages.answering(PAGE_PORT_WAIT);
     if watched {
         watch(&pages);
     }
@@ -345,8 +346,30 @@ carrier = \"websocket\"
             "{commands:?}"
         );
     }
-    app.quit();
+    let log = std::fs::read_to_string(app.quit()).expect("the application's log");
+    // The core says which way each page's carrier opened, whether or not the page can
+    // be looked into. The page's on Windows opened on the socket and never fell back
+    // to the channel; the other systems' webviews are not held to it yet.
+    let opened = |over: &str| log.contains(&format!("a page's carrier opened over {over}"));
+    assert!(
+        opened("the WebSocket") || opened("the webview's channel"),
+        "no page's carrier opened"
+    );
+    if cfg!(windows) {
+        assert!(
+            opened("the WebSocket"),
+            "the page's carrier was not the socket"
+        );
+        assert!(
+            !opened("the webview's channel"),
+            "the page fell back to the webview's channel"
+        );
+    }
 }
+
+/// How long a test waits for the webview's debugging port before it goes on without
+/// looking into the page.
+const PAGE_PORT_WAIT: Duration = Duration::from_secs(15);
 
 #[test]
 #[ignore = "needs a display and the built application; run with `cargo xtask e2e`"]
