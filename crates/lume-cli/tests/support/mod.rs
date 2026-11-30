@@ -18,6 +18,9 @@ pub const START: Duration = Duration::from_secs(60);
 /// How long `lume ctl` waits for text or an exit, in seconds, as it takes it.
 pub const WAIT: &str = "60";
 
+/// How long a window's layout stays as it is before it counts as settled.
+const SETTLING: Duration = Duration::from_secs(1);
+
 pub const APPLICATION: &str = if cfg!(windows) {
     "lume-gui.exe"
 } else {
@@ -165,6 +168,7 @@ impl App {
         let _ = std::fs::remove_file(&log);
         STARTED_LOGS.with(|logs| logs.borrow_mut().push(log.clone()));
         let errors = std::fs::File::create(home.join(ERRORS)).expect("a file for its errors");
+        forget_port(environment);
         let child = Command::new(application())
             .args(["--endpoint", &endpoint])
             .args(arguments)
@@ -226,6 +230,35 @@ impl App {
                 "the focused pane never had a session: {status}"
             );
             std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// The application's status once its window has settled: the pane that has the
+    /// keyboard has a session, and neither where the window is nor the size of that
+    /// pane's terminal has changed for a while.
+    ///
+    /// A window lays itself out while it starts, and on some systems goes on doing so
+    /// after its first terminal has started. A size given to a pane before then gives
+    /// way to the grid that fits the pane once it is laid out.
+    pub fn settled(&self) -> Value {
+        let status = self.status_with_session();
+        let deadline = Instant::now() + START;
+        let mut last = None;
+        loop {
+            let size = self.ctl(&["capture"]).ok("capture")["size"].clone();
+            let bounds = self.layout()["workspace"]["windows"][0]["bounds"].clone();
+            let now = (size, bounds);
+            if last.as_ref() == Some(&now) {
+                return status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the window never settled: the terminal is {}, the window at {}",
+                now.0,
+                now.1
+            );
+            last = Some(now);
+            std::thread::sleep(SETTLING);
         }
     }
 
@@ -559,8 +592,30 @@ pub fn free_port() -> u16 {
 
 /// The pages of an application that was started with a debugging port, looked into
 /// from outside. Only WebView2 has such a port.
+///
+/// The webview's browser chooses the port as it starts, and writes it into the folder
+/// it keeps its data in. A port chosen for it beforehand may have been taken by the
+/// time the browser opens it, and the browser then goes on without one.
 pub struct Pages {
-    pub port: u16,
+    /// The folder the webview keeps its data in, which is the application's alone.
+    pub folder: PathBuf,
+}
+
+/// The variable that names the folder a WebView2 keeps its data in.
+const WEBVIEW_FOLDER: &str = "WEBVIEW2_USER_DATA_FOLDER";
+
+/// Where a WebView2 whose data is in `folder` writes the debugging port it opened.
+fn port_file(folder: &Path) -> PathBuf {
+    folder.join("EBWebView").join("DevToolsActivePort")
+}
+
+/// Takes away the debugging port an application before this one wrote into the folder
+/// its webview is to keep its data in: that port is no longer open, and the one the
+/// new application's webview opens is written when it starts.
+fn forget_port(environment: &[(&str, String)]) {
+    if let Some((_, folder)) = environment.iter().find(|(name, _)| *name == WEBVIEW_FOLDER) {
+        let _ = std::fs::remove_file(port_file(Path::new(folder)));
+    }
 }
 
 /// All the text of a page, the text inside its components' own trees included, with
@@ -572,21 +627,52 @@ pub const PAGE_TEXT: &str = "(() => { const out = []; const walk = (node) => { \
     walk(document.documentElement); return out.join(''); })()";
 
 impl Pages {
+    /// The pages of an application whose webview is to keep its data in `folder`.
+    pub fn in_folder(folder: PathBuf) -> Self {
+        Self { folder }
+    }
+
+    /// What the application is started with so that its webview opens a debugging port
+    /// of its own choosing, with a browser of its own.
+    pub fn environment(&self) -> [(&'static str, String); 2] {
+        [
+            (
+                "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+                "--remote-debugging-port=0".to_owned(),
+            ),
+            (WEBVIEW_FOLDER, self.folder.display().to_string()),
+        ]
+    }
+
+    /// The debugging port the webview opened, once it has said which.
+    pub fn port(&self) -> Option<u16> {
+        let said = std::fs::read_to_string(port_file(&self.folder)).ok()?;
+        said.lines().next()?.trim().parse().ok()
+    }
+
+    /// The debugging port, waited for.
+    fn port_now(&self) -> u16 {
+        let deadline = Instant::now() + START;
+        loop {
+            if let Some(port) = self.port() {
+                return port;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the webview never said which debugging port it opened: {} is not there",
+                port_file(&self.folder).display()
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     /// What `expression` gives in the page whose address holds `part`; nothing while
     /// there is no such page or it does not answer.
     pub fn evaluate(&self, part: &str, expression: &str) -> Option<Value> {
-        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/frame.mjs");
-        let output = Command::new("node")
-            .arg(script)
-            .args([&self.port.to_string(), part, expression])
-            .stdin(Stdio::null())
-            .output()
-            .expect("node runs: the tests that look into a view need it");
-        if !output.status.success() {
-            // Why the page was not reached, said once each time it changes: a test that
-            // waits in vain then says what stood in its way.
+        // Why the page was not reached, said once each time it changes: a test that
+        // waits in vain then says what stood in its way.
+        let unreached = |why: String| -> Option<Value> {
             static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
-            let why = String::from_utf8_lossy(&output.stderr).trim().to_owned();
             let mut last = LAST
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -594,7 +680,23 @@ impl Pages {
                 eprintln!("looking into {part}: {why}");
                 *last = why;
             }
-            return None;
+            None
+        };
+        let Some(port) = self.port() else {
+            return unreached(format!(
+                "the webview has not said which debugging port it opened: {} is not there",
+                port_file(&self.folder).display()
+            ));
+        };
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/frame.mjs");
+        let output = Command::new("node")
+            .arg(script)
+            .args([&port.to_string(), part, expression])
+            .stdin(Stdio::null())
+            .output()
+            .expect("node runs: the tests that look into a view need it");
+        if !output.status.success() {
+            return unreached(String::from_utf8_lossy(&output.stderr).trim().to_owned());
         }
         serde_json::from_slice(&output.stdout).ok()
     }
@@ -605,7 +707,7 @@ impl Pages {
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/keys.mjs");
         let output = Command::new("node")
             .arg(script)
-            .args([&self.port.to_string(), part])
+            .args([&self.port_now().to_string(), part])
             .args(keys)
             .stdin(Stdio::null())
             .output()

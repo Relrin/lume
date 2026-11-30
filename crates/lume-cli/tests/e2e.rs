@@ -228,8 +228,20 @@ fn exercise(app: &App, shell: &Shell) {
 
     let screen = app.ctl(&["capture"]).ok("capture");
     assert_eq!(screen["session"], session.as_str(), "{program}");
-    assert_eq!(screen["size"]["cols"], 100, "{program}");
-    assert_eq!(screen["size"]["rows"], 30, "{program}");
+    // A size the window gave the pane after it was started says where the window was.
+    let window = || app.layout()["workspace"]["windows"][0]["bounds"].clone();
+    assert_eq!(
+        screen["size"]["cols"],
+        100,
+        "{program}, with the window at {}: {screen}",
+        window()
+    );
+    assert_eq!(
+        screen["size"]["rows"],
+        30,
+        "{program}, with the window at {}: {screen}",
+        window()
+    );
     let lines = screen["lines"].as_array().expect("lines");
     assert_eq!(lines.len(), 30, "{program}");
     assert!(
@@ -285,7 +297,7 @@ fn every_shell_on_this_machine_runs_in_the_window() {
     assert!(!shells.is_empty(), "no shell was found to test with");
     let app = App::start();
     // Once the window is laid out: a size given to a pane before then would give way.
-    app.status_with_session();
+    app.settled();
     for shell in &shells {
         println!("exercising {}", shell.program);
         exercise(&app, shell);
@@ -315,7 +327,8 @@ carrier = \"websocket\"
     let number = NEXT.fetch_add(1, Ordering::Relaxed);
     let endpoint = format!("e2e-ws-{}-{number}", std::process::id());
     let (app, pages) = application_in(home, endpoint, &[], &[]);
-    app.status_with_session();
+    // Once the window is laid out: a size given to a pane before then would give way.
+    app.settled();
     // The page can be watched only where it has a debugging port.
     let watched = cfg!(windows);
     if watched {
@@ -348,9 +361,8 @@ fn a_shell_runs_in_the_window_over_the_webview_s_channel() {
 carrier = \"channel\"
 ",
     );
-    // The window lays itself out while it starts, and a size given to a pane before then
-    // gives way to the grid that fits it once it is laid out.
-    app.status_with_session();
+    // Once the window is laid out: a size given to a pane before then would give way.
+    app.settled();
     exercise(&app, &shell);
     app.quit();
 }
@@ -4085,22 +4097,8 @@ fn the_sidebar_plugin_lists_the_workspace_with_what_git_review_says_and_keeps_it
         assert!(done, "{said}");
     }
 
-    let pages = cfg!(windows).then(|| Pages { port: free_port() });
-    let environment: Vec<(&str, String)> = pages
-        .iter()
-        .flat_map(|pages| {
-            [
-                (
-                    "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-                    format!("--remote-debugging-port={}", pages.port),
-                ),
-                (
-                    "WEBVIEW2_USER_DATA_FOLDER",
-                    home.join("webview").display().to_string(),
-                ),
-            ]
-        })
-        .collect();
+    let pages = cfg!(windows).then(|| Pages::in_folder(home.join("webview")));
+    let environment: Vec<(&str, String)> = pages.iter().flat_map(Pages::environment).collect();
     let endpoint = format!("e2e-{}-sidebar", std::process::id());
     let app = App::start_on_with(home.clone(), false, endpoint, &environment);
     app.status_with_session();
@@ -4210,22 +4208,8 @@ fn the_git_review_plugin_shows_the_changes_of_a_real_repository() {
 
     // On Windows the application's pages can be looked into from outside, with a
     // browser of its own so that the port is this application's.
-    let pages = cfg!(windows).then(|| Pages { port: free_port() });
-    let environment: Vec<(&str, String)> = pages
-        .iter()
-        .flat_map(|pages| {
-            [
-                (
-                    "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-                    format!("--remote-debugging-port={}", pages.port),
-                ),
-                (
-                    "WEBVIEW2_USER_DATA_FOLDER",
-                    home.join("webview").display().to_string(),
-                ),
-            ]
-        })
-        .collect();
+    let pages = cfg!(windows).then(|| Pages::in_folder(home.join("webview")));
+    let environment: Vec<(&str, String)> = pages.iter().flat_map(Pages::environment).collect();
     let endpoint = format!("e2e-{}-review", std::process::id());
     let app = App::start_on_with(home.clone(), true, endpoint.clone(), &environment);
     app.status_with_session();

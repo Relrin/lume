@@ -144,17 +144,8 @@ pub fn application_in(
     environment: &[(&str, String)],
     arguments: &[&str],
 ) -> (App, Pages) {
-    let pages = Pages { port: free_port() };
-    let mut variables = vec![
-        (
-            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-            format!("--remote-debugging-port={}", pages.port),
-        ),
-        (
-            "WEBVIEW2_USER_DATA_FOLDER",
-            home.join("webview").display().to_string(),
-        ),
-    ];
+    let pages = Pages::in_folder(home.join("webview"));
+    let mut variables: Vec<(&str, String)> = pages.environment().to_vec();
     variables.extend_from_slice(environment);
     let app = App::start_as(home.clone(), false, endpoint, &variables, arguments);
     (app, pages)
@@ -189,8 +180,8 @@ const WATCHED: &str = "(() => { \
 /// Begins to write down what the window's page asks the application for. From here on
 /// the clipboard and the browser of whoever runs the test are not reached.
 ///
-/// The webview's debugging port may answer some time after the page has started a
-/// session, so the page is asked until it answers.
+/// The webview may say which debugging port it opened some time after the page has
+/// started a session, so the page is asked until it answers.
 pub fn watch(pages: &Pages) {
     until("the window's page to be watched", || {
         (page(pages, WATCHED) == json!(true)).then_some(())

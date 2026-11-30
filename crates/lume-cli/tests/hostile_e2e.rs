@@ -138,17 +138,20 @@ const PORT_WAIT: Duration = Duration::from_secs(15);
 fn application_with(settings: &str) -> (App, Option<Pages>) {
     if cfg!(windows) {
         let (app, pages) = application_to_drive(settings);
-        let address = std::net::SocketAddr::from(([127, 0, 0, 1], pages.port));
         let deadline = Instant::now() + PORT_WAIT;
         while Instant::now() < deadline {
-            if std::net::TcpStream::connect_timeout(&address, Duration::from_millis(500)).is_ok() {
+            let answers = pages.port().is_some_and(|port| {
+                let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+                std::net::TcpStream::connect_timeout(&address, Duration::from_millis(500)).is_ok()
+            });
+            if answers {
                 return (app, Some(pages));
             }
             std::thread::sleep(Duration::from_millis(200));
         }
         eprintln!(
-            "the webview's debugging port {} never answered: the page is not looked into",
-            pages.port
+            "the webview's debugging port ({:?}) never answered: the page is not looked into",
+            pages.port()
         );
         return (app, None);
     }
@@ -181,6 +184,30 @@ fn until_shown(app: &App, panes: &[String]) {
             let text = captured.json["lines"].to_string();
             (captured.status == 0 && text.contains("of the pretend server")).then_some(())
         });
+    }
+}
+
+/// Waits until the server streams both terminals, and gives how it stands then. A wait
+/// in vain says how many it streamed meanwhile.
+fn until_streamed(server: &mut Pretend, when: &str) -> Value {
+    let deadline = Instant::now() + SOON;
+    let mut counts: Vec<Value> = Vec::new();
+    loop {
+        let stands = server.tell("count");
+        if counts.last() != Some(&stands["streams"]) {
+            counts.push(stands["streams"].clone());
+        }
+        if stands["streams"] == 2 {
+            return stands;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the terminals were not both streamed {when}: the server streamed {counts:?} of \
+             them in turn; {} streams were begun and {} connections made in all",
+            stands["streamed"],
+            stands["connected"]
+        );
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -435,10 +462,7 @@ fn whatever_a_server_does_the_window_and_what_is_the_users_own_stand() {
         "names", "reports", "layouts", "streams", "copies", "flood", "answers", "silence", "close",
     ] {
         // What is said is said to somebody: both terminals are on show.
-        let before = until("the terminals to be streamed", || {
-            let stands = server.tell("count");
-            (stands["streams"] == 2).then_some(stands)
-        });
+        let before = until_streamed(&mut server, &format!("before {word}"));
         let said = server.tell(word);
         let when = format!("after {word}");
         // Six damaged copies, and each was the beginning of a stream.
