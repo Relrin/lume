@@ -2566,8 +2566,10 @@ fn a_plugin_hears_another_ones_events_the_workspaces_and_the_hosts() {
     let home = home_with_plugins(&["announcer", "follower"]);
     let app = App::start_in(home, false);
     app.status_with_session();
+    // The hosts are answered at once and the sessions once every backend has listed
+    // its own, so either may be written down first.
     let follower = app.until_plugin("test.follower", "the follower to start", |plugin| {
-        logged(plugin, "hosts local")
+        logged(plugin, "hosts local") && logged(plugin, "sessions in ")
     });
     assert!(logged(&follower, "sessions in default"), "{follower}");
     app.until_plugin("test.follower", "the focused pane", |plugin| {

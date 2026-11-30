@@ -234,14 +234,21 @@ impl App {
     }
 
     /// The application's status once its window has settled: the pane that has the
-    /// keyboard has a session, and neither where the window is nor the size of that
-    /// pane's terminal has changed for a while.
+    /// keyboard has a session, the window's page has attached to it, and neither where
+    /// the window is nor the size of that pane's terminal has changed for a while.
     ///
     /// A window lays itself out while it starts, and on some systems goes on doing so
     /// after its first terminal has started. A size given to a pane before then gives
-    /// way to the grid that fits the pane once it is laid out.
+    /// way to the grid that fits the pane once it is laid out. Until the page has
+    /// attached, nothing changes at all: the session keeps the grid planned for the
+    /// window, and the page puts the one that fits its pane in its place.
     pub fn settled(&self) -> Value {
         let status = self.status_with_session();
+        let session = status["focused"]["session"]
+            .as_str()
+            .expect("the focused pane's session")
+            .to_owned();
+        self.until_attached(&session);
         let deadline = Instant::now() + START;
         let mut last = None;
         loop {
@@ -259,6 +266,27 @@ impl App {
             );
             last = Some(now);
             std::thread::sleep(SETTLING);
+        }
+    }
+
+    /// Waits until a page has attached to `session`.
+    pub fn until_attached(&self, session: &str) {
+        let deadline = Instant::now() + START;
+        loop {
+            let listed = self.ctl(&["list"]).ok("list");
+            let attached = listed["sessions"].as_array().is_some_and(|sessions| {
+                sessions.iter().any(|entry| {
+                    entry["info"]["id"] == session && entry["info"]["attached"] == true
+                })
+            });
+            if attached {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no page attached to session {session}: {listed}"
+            );
+            std::thread::sleep(Duration::from_millis(100));
         }
     }
 
@@ -365,6 +393,7 @@ impl App {
             }
             if Instant::now() >= deadline {
                 // Not left running: the test has failed, and its shells go with it.
+                self.keep_threads(&child);
                 self.child = Some(child);
                 panic!("{what}");
             }
@@ -415,17 +444,9 @@ impl App {
     /// produced, under the test's name. They are otherwise lost with the machine the
     /// tests ran on.
     fn keep_for_failure(&self) {
-        let Some(target) = lume().parent().and_then(Path::parent) else {
+        let Some((folder, test)) = failure_folder() else {
             return;
         };
-        let folder = target.join("harness").join("e2e");
-        if std::fs::create_dir_all(&folder).is_err() {
-            return;
-        }
-        let test = std::thread::current()
-            .name()
-            .unwrap_or("unnamed")
-            .replace(|c: char| !c.is_ascii_alphanumeric() && c != '_', "-");
         let mut logs = STARTED_LOGS.with(|logs| logs.borrow().clone());
         if !logs.contains(&self.log) {
             logs.push(self.log.clone());
@@ -438,6 +459,27 @@ impl App {
         }
         let errors = folder.join(format!("{test}-{}.errors.txt", self.endpoint));
         let _ = std::fs::write(errors, self.errors());
+    }
+
+    /// Writes down what each thread of an application that will not close is doing,
+    /// with the files a failed test leaves: a log that stops says nothing of where the
+    /// application stopped. Only macOS has a tool for it that anyone may run on their
+    /// own programs; elsewhere nothing is written.
+    fn keep_threads(&self, child: &Child) {
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let Some((folder, test)) = failure_folder() else {
+            return;
+        };
+        let file = folder.join(format!("{test}-{}.threads.txt", self.endpoint));
+        let _ = Command::new("sample")
+            .args([&child.id().to_string(), "2", "-file"])
+            .arg(&file)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
     }
 
     /// Ends the application's process at once, as a crash would.
@@ -465,7 +507,8 @@ impl App {
             }
             if Instant::now() >= deadline {
                 // Not left running into the tests after this one: it is ended as the
-                // test fails, and what it logged is kept.
+                // test fails, and what it logged is kept, and where its threads were.
+                self.keep_threads(&child);
                 self.child = Some(child);
                 panic!(
                     "the application did not close\n--- the end of its log\n{}",
@@ -506,6 +549,19 @@ impl Drop for App {
             self.keep_for_failure();
         }
     }
+}
+
+/// Where what a failed test leaves is kept, where the runner of the tests keeps what the
+/// suites produced, and the test's name, which the files there begin with.
+fn failure_folder() -> Option<(PathBuf, String)> {
+    let target = lume().parent().and_then(Path::parent)?;
+    let folder = target.join("harness").join("e2e");
+    std::fs::create_dir_all(&folder).ok()?;
+    let test = std::thread::current()
+        .name()
+        .unwrap_or("unnamed")
+        .replace(|c: char| !c.is_ascii_alphanumeric() && c != '_', "-");
+    Some((folder, test))
 }
 
 /// The answer of `lume ctl` for the application on `endpoint`, running or not.

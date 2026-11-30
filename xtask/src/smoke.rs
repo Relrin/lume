@@ -5,10 +5,11 @@
 //! window, the webview's own event handling, the page, the session. What appears is read
 //! through `lume ctl`, since a terminal is drawn on a canvas that WebDriver cannot read.
 //!
-//! WebDriver for the application is provided by `tauri-driver`, which must be on the
-//! search path together with the webview's own driver. It exists for Windows and Linux.
-//! On Linux the driver starts the application; on Windows the application is started
-//! here and the driver attaches to its webview (see [`Application`]).
+//! WebDriver for the application exists for Windows and Linux. On Linux it is provided
+//! by `tauri-driver`, which must be on the search path together with the webview's own
+//! driver, and starts the application. On Windows the application is started here and
+//! the webview's own driver, `msedgedriver`, attaches to it (see [`Application`] and
+//! [`driver_command`]); `tauri-driver` is not needed there.
 //!
 //! While the window is there it is also photographed, with two panes, once in the dark
 //! look and once in the light. The pictures are kept for people to look at; nothing
@@ -24,7 +25,7 @@ use serde_json::{Value, json};
 use crate::paths::{self, PrivateDirs};
 use crate::suites::{self, Profile};
 
-/// Where `tauri-driver` listens.
+/// Where the driver listens.
 const DRIVER: &str = "http://127.0.0.1:4444";
 
 /// How long the driver and the application may each take to come up.
@@ -152,7 +153,7 @@ fn out_dir() -> PathBuf {
 
 /// What the driver writes, and what the application it starts logs.
 fn driver_log() -> PathBuf {
-    out_dir().join("tauri-driver.log")
+    out_dir().join("driver.log")
 }
 
 fn app_log() -> PathBuf {
@@ -201,8 +202,41 @@ fn tail(path: &Path) -> String {
     }
 }
 
+/// The webview's own driver on Windows: the program the variable the runner images set
+/// names a folder of, or the one on the search path.
+fn edge_driver() -> PathBuf {
+    std::env::var_os("EdgeWebDriver").map_or_else(
+        || PathBuf::from("msedgedriver.exe"),
+        |dir| Path::new(&dir).join("msedgedriver.exe"),
+    )
+}
+
+/// The driver to start, and how to start it.
+///
+/// On Windows that is the webview's own driver, without `tauri-driver` between: with an
+/// application started here there is nothing for `tauri-driver` to do, and it cannot
+/// hand the driver the switch that lets it drive a webview of a version other than its
+/// own. The runner images carry the driver of the Edge browser, and WebView2 is updated
+/// apart from the browser, so the two can be a version apart. The browser is driven
+/// through the same protocol either way.
+fn driver_command() -> (Command, &'static str) {
+    if cfg!(windows) {
+        let mut command = Command::new(edge_driver());
+        command.args(["--port=4444", "--disable-build-check"]);
+        (
+            command,
+            "msedgedriver (the runner images name its folder in EdgeWebDriver)",
+        )
+    } else {
+        (
+            Command::new("tauri-driver"),
+            "tauri-driver (install it with `cargo install tauri-driver`)",
+        )
+    }
+}
+
 fn start_driver() -> Result<(Driver, PrivateDirs)> {
-    let mut command = Command::new("tauri-driver");
+    let (mut command, which) = driver_command();
     // An application the driver starts takes the driver's environment.
     let dirs = PrivateDirs::fresh("smoke")?;
     std::fs::create_dir_all(out_dir())
@@ -210,20 +244,13 @@ fn start_driver() -> Result<(Driver, PrivateDirs)> {
     let _ = std::fs::remove_file(app_log());
     let _ = std::fs::remove_file(app_console());
     for_the_application(&mut command, &dirs);
-    // On Windows the webview's driver is found through the variable the runner images
-    // set, when it is not on the search path.
-    if let Some(dir) = std::env::var_os("EdgeWebDriver") {
-        command
-            .arg("--native-driver")
-            .arg(Path::new(&dir).join("msedgedriver.exe"));
-    }
     let said = std::fs::File::create(driver_log())
         .with_context(|| format!("creating {}", driver_log().display()))?;
     let child = command
         .stdout(said.try_clone()?)
         .stderr(said)
         .spawn()
-        .context("starting tauri-driver (install it with `cargo install tauri-driver`)")?;
+        .with_context(|| format!("starting {which}"))?;
     let driver = Driver(child);
 
     let deadline = Instant::now() + START_TIMEOUT;
@@ -232,10 +259,31 @@ fn start_driver() -> Result<(Driver, PrivateDirs)> {
             return Ok((driver, dirs));
         }
         if Instant::now() > deadline {
-            bail!("tauri-driver did not start listening");
+            bail!("the driver did not start listening: {which}");
         }
         std::thread::sleep(Duration::from_millis(200));
     }
+}
+
+/// Says which version of WebView2 the driver drives and which version the driver is,
+/// so that a run in which the two differ says so.
+fn say_versions(port: u16) {
+    let webview = ureq::get(&format!("http://127.0.0.1:{port}/json/version"))
+        .call()
+        .ok()
+        .and_then(|mut answer| answer.body_mut().read_to_string().ok())
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|version| version["Browser"].as_str().map(str::to_owned));
+    let driver = Command::new(edge_driver())
+        .arg("--version")
+        .output()
+        .ok()
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned());
+    println!(
+        "smoke: the webview is {}, the driver {}",
+        webview.as_deref().unwrap_or("of a version it did not say"),
+        driver.as_deref().unwrap_or("of a version it did not say")
+    );
 }
 
 /// One WebDriver command, and the `value` of its answer: with a JSON body it is
@@ -447,6 +495,7 @@ fn start_session(app: &Path, endpoint: &str, started: Option<&mut Application>) 
     let capabilities = match started {
         Some(application) => {
             let port = application.debugging_port()?;
+            say_versions(port);
             json!({
                 "browserName": "webview2",
                 "ms:edgeChromium": true,

@@ -148,9 +148,10 @@ jobs:
         run: tests/endpoint/cross-user.ps1 -App target/debug/lume-gui.exe -Lume target/debug/lume.exe
 
       # Typing through the window itself. WebDriver for the application exists for
-      # Windows and Linux.
+      # Windows and Linux. On Windows the test talks to the webview's own driver, which
+      # the runner image provides, and needs no bridge.
       - name: Install the WebDriver bridge
-        if: runner.os != 'macOS'
+        if: runner.os == 'Linux'
         run: cargo install tauri-driver --version 2.1.0 --locked
       # The webview's own driver, which the bridge talks to. Installed here and not with
       # the packages every job needs: only this test uses it, and a job that does not
