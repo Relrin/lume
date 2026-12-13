@@ -2812,12 +2812,10 @@ fn a_plugin_runs_programs_where_a_session_is_once_the_user_allowed_it_there() {
     ] {
         assert_eq!(done[what], expected, "{what} of {done}");
     }
-    assert_eq!(
-        (&done["pid"], &done["exit"]),
-        (&0.into(), &4.into()),
-        "{done}"
-    );
-    assert_ne!(done["write"], "written", "{done}");
+    // A distribution's program is a process of this machine, wsl.exe's, and takes input.
+    assert!(done["pid"].as_u64().is_some_and(|pid| pid > 0), "{done}");
+    assert_eq!(done["exit"], 4, "{done}");
+    assert_eq!(done["write"], "written", "{done}");
     // The audit log has the program and the machine, and nothing of what was sent. It is
     // written a moment after.
     let file = app.home.join("state/plugins/audit.log");
