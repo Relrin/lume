@@ -42,7 +42,7 @@ pub use lume_proto::{
     ProgramStatus, Responder, Rgb, SessionEvent, SessionId, SessionInfo, SessionState,
     SessionStats, SpawnSpec, TermSize,
 };
-pub use profiles::{DetectOptions, Detected, detect};
+pub use profiles::{DetectOptions, Detected, detect, distro_profile_of};
 pub use router::Router;
 pub use shell::{KnownShell, default_shell, is_shell_program, known_shells, program_stem};
 

@@ -310,6 +310,72 @@ impl Plugins {
             .map_err(|error| api_error(ErrorCode::Failed, error.to_string()))
     }
 
+    /// Asks the user, in the application's own words, whether a command of the
+    /// application's that a plugin wants to run may be run this once. A no, or a
+    /// question nobody answers, refuses it.
+    pub(super) async fn ask_before(
+        &self,
+        local: &str,
+        id: &str,
+        args: Option<&Value>,
+    ) -> Result<(), ApiError> {
+        let question = match id {
+            "lume.workspace.delete" => self.deleting_a_workspace(args)?,
+            _ => {
+                return Err(api_error(
+                    ErrorCode::Denied,
+                    format!("{id} is run by the user only, not by plugins"),
+                ));
+            }
+        };
+        let answer = self.ask_user(local, question).await?;
+        if answer["ok"] == true {
+            Ok(())
+        } else {
+            Err(api_error(ErrorCode::Denied, "the user said no"))
+        }
+    }
+
+    /// What the user is asked before a plugin deletes a workspace.
+    fn deleting_a_workspace(&self, args: Option<&Value>) -> Result<Value, ApiError> {
+        let name = args
+            .and_then(|args| args.get("name"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| api_error(ErrorCode::Invalid, "which workspace is not said"))?;
+        let services = self
+            .services()
+            .ok_or_else(|| api_error(ErrorCode::Failed, "the application is closing"))?;
+        let open = match services.panes.open_as(name) {
+            Some(None) => {
+                return Err(api_error(
+                    ErrorCode::Invalid,
+                    format!(
+                        "`{name}` holds the windows, and cannot be deleted while they are open"
+                    ),
+                ));
+            }
+            Some(Some(_)) => true,
+            None => false,
+        };
+        let shown = plain(name, LABEL_MAX);
+        let message = if open {
+            format!(
+                "“{shown}” is closed with its tabs, and its layout and settings are removed. This cannot be undone."
+            )
+        } else {
+            format!("The layout and settings of “{shown}” are removed. This cannot be undone.")
+        };
+        Ok(json!({
+            "kind": "confirm",
+            "title": "Delete workspace?",
+            "message": message,
+            "confirm": "Delete",
+            "danger": true,
+        }))
+    }
+
     /// Asks the user a plugin's question, and says whether they went ahead.
     pub(super) async fn confirm(&self, local: &str, asked: UiConfirm) -> Result<bool, ApiError> {
         if asked.title.chars().count() > TITLE_MAX {

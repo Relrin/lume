@@ -991,6 +991,10 @@ fn arguments(id: &str) -> Option<Value> {
                     "enum": ["left", "right", "bottom", "hidden"],
                     "description": "The side it goes to in every window that has it, and in those that show it later; hidden folds its side away.",
                 },
+                "open": {
+                    "type": "boolean",
+                    "description": "Whether its side is opened; false moves it and leaves it shown or folded away as it was. True when left out.",
+                },
             }),
             &["panel", "area"],
         )),
@@ -1084,6 +1088,13 @@ fn arguments(id: &str) -> Option<Value> {
             } }),
             &["name"],
         )),
+        "lume.workspace.open-folder" => Some(object(
+            json!({ "host": {
+                "type": "string",
+                "description": "The host whose folders the dialog lists first, by the id hosts are listed under, as a distribution of WSL",
+            } }),
+            &[],
+        )),
         "lume.workspace.close" => Some(object(
             json!({ "name": {
                 "type": "string",
@@ -1097,7 +1108,15 @@ fn arguments(id: &str) -> Option<Value> {
                 "name": { "type": "string", "description": "A name for the new workspace" },
                 "root": {
                     "type": ["string", "null"],
-                    "description": "The folder its terminals start in",
+                    "description": "The folder its terminals start in: a Linux path where the profile starts a distribution of WSL",
+                },
+                "profile": {
+                    "type": ["string", "null"],
+                    "description": "The profile its new terminals use, by id",
+                },
+                "host": {
+                    "type": ["string", "null"],
+                    "description": "The host its terminals start on, by the id hosts are listed under, as a distribution of WSL, where no profile is named",
                 },
             }),
             &["name"],
@@ -2087,7 +2106,21 @@ pub async fn run(context: &Context<'_>, id: &str, args: &Value) -> Result<(), Co
         }
         "lume.workspace.new" => {
             let root = argument::<String>(args, "root")?.filter(|root| !root.trim().is_empty());
-            return panes.begin(&name(args)?, root.as_deref()).await;
+            let mut profile =
+                argument::<String>(args, "profile")?.filter(|profile| !profile.trim().is_empty());
+            // A host, as plugins know it, is the profile that starts its terminals.
+            if let Some(host) = argument::<String>(args, "host")?.filter(|_| profile.is_none()) {
+                let starts = panes.profiles.list().iter().find_map(|known| {
+                    let id = crate::machines::machine_id_of(&known.launcher)?;
+                    (!known.hidden && id == host).then(|| known.id.clone())
+                });
+                profile = Some(starts.ok_or_else(|| {
+                    CommandError::not_found(format!("no profile starts terminals on `{host}`"))
+                })?);
+            }
+            return panes
+                .begin(&name(args)?, root.as_deref(), profile.as_deref())
+                .await;
         }
         "lume.workspace.close" => {
             let name = argument::<String>(args, "name")?.filter(|name| !name.trim().is_empty());

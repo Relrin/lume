@@ -382,9 +382,14 @@ needs `sessions.spawn`, and a `launcher` in it must be `{ type: "shell", program
 with a program `process.run` covers. Other launchers, and sessions that already run, are refused.
 
 Some commands only the user may run, because they widen what plugins may do or end what the user
-has running: `lume.app.quit`, `lume.app.quit-end-sessions`, `lume.workspace.delete`,
-`lume.workspace.set-root`, `lume.terminal.copy`, `lume.terminal.paste`, `lume.config.open`,
-`lume.window.answer`, and everything under `lume.session.` and `lume.host.`.
+has running: `lume.app.quit`, `lume.app.quit-end-sessions`, `lume.workspace.set-root`,
+`lume.terminal.copy`, `lume.terminal.paste`, `lume.config.open`, `lume.window.answer`, and
+everything under `lume.session.` and `lume.host.`.
+
+`lume.workspace.delete` needs `layout.write`, and Lume asks the user itself each time a plugin runs
+it, under the plugin's name: a workspace that is deleted cannot be brought back. A no fails the
+call with `denied`. A workspace open beside the one that holds the windows is closed first; the one
+that holds them cannot be deleted.
 
 A menu item, a status item's button or a keybinding in the manifest can run only the application's
 commands of the last row: those that need nothing. The others can be run from code alone, with

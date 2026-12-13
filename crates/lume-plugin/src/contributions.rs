@@ -738,7 +738,13 @@ fn images(install: &Install<'_>, read: &mut Read, out: &mut Contributions) {
     let mut paths = BTreeSet::new();
     for path in named {
         if (path.contains('/') || assets::is_image_path(path)) && paths.insert(path.clone()) {
-            wanted.push((path.clone(), path.clone(), false));
+            // A picture named by its file is drawn in the theme's colour when the same
+            // file is one of the plugin's pictures that asks to be.
+            let tint = contributes
+                .images
+                .iter()
+                .any(|image| image.tint && image.file == *path);
+            wanted.push((path.clone(), path.clone(), tint));
         }
     }
     let mut total = 0u64;
@@ -1578,7 +1584,7 @@ fn settings(installs: &[Install<'_>], out: &mut Contributions) {
                 .icon
                 .as_ref()
                 .and_then(|icon| out.images.get(&format!("{local}:{icon}")))
-                .map(|image| image.url.clone());
+                .map(|image| (image.url.clone(), image.tint));
             let mut page = json!({
                 "id": page_id(local),
                 "label": install.name,
@@ -1589,8 +1595,13 @@ fn settings(installs: &[Install<'_>], out: &mut Contributions) {
                 "meta": format!("v{}", manifest.version),
                 "plugin": local,
             });
-            if let Some(icon) = icon {
-                page["image"] = json!(icon);
+            if let Some((url, tint)) = icon {
+                page["image"] = json!(url);
+                // A picture drawn in the theme's colour is drawn as a mask, or it is
+                // black whatever the theme.
+                if tint {
+                    page["image_tint"] = json!(true);
+                }
             }
             out.settings.pages.push(page);
         }
@@ -2223,6 +2234,69 @@ default = ""
             .as_array()
             .unwrap();
         assert_eq!(pages.last().unwrap()["id"], "plugin:acme.meters");
+    }
+
+    #[test]
+    fn the_plugins_icon_takes_the_theme_colour_where_its_picture_does() {
+        let dir = TempDir::new("icon-tint");
+        let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\">\
+                   <path stroke=\"currentColor\" d=\"M2 2h12\"/></svg>";
+        dir.write("icons/mark.svg", svg);
+        dir.write("icons/plain.svg", svg);
+        let tinted = manifest(
+            "acme.ic",
+            r#"
+icon = "icons/mark.svg"
+
+[[contributes.images]]
+id = "mark"
+file = "icons/mark.svg"
+tint = true
+
+[[contributes.settings]]
+key = "on"
+type = "boolean"
+default = true
+label = "On"
+"#,
+        );
+        let plain = manifest(
+            "acme.plain",
+            r#"
+icon = "icons/plain.svg"
+
+[[contributes.settings]]
+key = "on"
+type = "boolean"
+default = true
+label = "On"
+"#,
+        );
+        let bound = BTreeMap::new();
+        let installs = [
+            install("acme.ic", &tinted, &dir, 0, &bound),
+            install("acme.plain", &plain, &dir, 1, &bound),
+        ];
+        let out = build(&installs, &Known, &mut Read::default());
+        assert!(out.images["acme.ic:icons/mark.svg"].tint);
+        assert!(!out.images["acme.plain:icons/plain.svg"].tint);
+        let page = |local: &str| {
+            out.settings
+                .pages
+                .iter()
+                .find(|page| page["plugin"] == local)
+                .unwrap()
+                .clone()
+        };
+        let own = page("acme.ic");
+        assert!(
+            own["image"]
+                .as_str()
+                .unwrap()
+                .starts_with("data:image/svg+xml")
+        );
+        assert_eq!(own["image_tint"], true);
+        assert!(page("acme.plain").get("image_tint").is_none());
     }
 
     #[test]

@@ -75,6 +75,16 @@
     object-fit: contain;
   }
 
+  .settings-nav-mask {
+    display: inline-block;
+    width: 15px;
+    height: 15px;
+    background-color: currentColor;
+    mask-position: center;
+    mask-repeat: no-repeat;
+    mask-size: contain;
+  }
+
   .settings-label > div:first-child {
     font-size: 13px;
     font-weight: 500;

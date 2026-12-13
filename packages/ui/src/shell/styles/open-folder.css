@@ -71,6 +71,7 @@
 
   .open-folder-hosts {
     display: flex;
+    flex-wrap: wrap;
     gap: 4px;
     padding: 0 16px 12px;
   }
@@ -87,11 +88,30 @@
     font-size: 12px;
   }
 
+  .open-folder-host[aria-pressed="false"] {
+    @apply text-ink-muted;
+    background: transparent;
+  }
+
+  .open-folder-host[aria-pressed="false"]:hover {
+    @apply text-ink;
+    background: color-mix(in srgb, var(--lume-color-text) 5%, var(--lume-color-popover));
+  }
+
+  .open-folder-host:focus-visible {
+    outline: 2px solid var(--lume-color-accent);
+    outline-offset: 1px;
+  }
+
   .open-folder-host i {
     width: 7px;
     height: 7px;
     border-radius: 50%;
     background: #c9a6f5;
+  }
+
+  .open-folder-host[data-kind="wsl"] i {
+    background: #f0a868;
   }
 
   .open-folder-host small {

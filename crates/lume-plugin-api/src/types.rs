@@ -327,7 +327,7 @@ pub enum Topic {
     /// another one current.
     Workspaces,
     /// The machines sessions are on: a server connected, lost or reached faster, a
-    /// session begun or ended on one.
+    /// session begun or ended on one, a distribution of WSL found or gone.
     Hosts,
     /// The pane that has the keyboard in the window the user works in.
     Focus,
@@ -581,8 +581,9 @@ pub struct ProcessResult {
 pub struct SpawnOptions {
     #[serde(default)]
     pub cwd: Option<String>,
-    /// The machine it runs on, as for `process.run`. A program started on another
-    /// machine reads nothing: its input is closed.
+    /// The machine it runs on, as for `process.run`. A program started in a
+    /// distribution of WSL reads its input as one started here does; on a machine
+    /// reached over SSH or a Rex server it reads nothing: its input is closed.
     #[serde(default)]
     pub machine: Option<String>,
     #[serde(default)]
@@ -604,7 +605,8 @@ pub struct ProcessSpawn {
 pub struct Spawned {
     /// The program, for `process.wait` and `process.kill`.
     pub process: u64,
-    /// The system's number of the process; 0 on another machine.
+    /// The system's number of the process: of `wsl.exe` for one in a distribution of
+    /// WSL, and 0 on a machine reached over SSH or a Rex server.
     pub pid: u32,
     pub stdin: u64,
     pub stdout: u64,
@@ -753,7 +755,10 @@ pub struct SessionSpawnOptions {
     #[serde(default)]
     pub place: Option<SpawnPlace>,
     /// A program to run in it in place of the profile's shell, by its name alone, as
-    /// `claude`. The plugin needs the `process.run` permission over it as well.
+    /// `claude`. The plugin needs the `process.run` permission over it as well. With a
+    /// profile that starts a distribution of WSL the program runs there, and the plugin
+    /// needs `process.run-elsewhere` over it and the user's yes to that machine
+    /// (`machines.allow`) instead; the session's `program` is then the program's name.
     #[serde(default)]
     pub program: Option<String>,
     /// The program's arguments. Only with `program`.
@@ -766,6 +771,11 @@ pub struct SessionSpawnOptions {
     /// if left out.
     #[serde(default)]
     pub pane: Option<String>,
+    /// A distribution of WSL to open it in, by the id `machines.list` gives, where no
+    /// profile is named: the profile that starts that distribution is used, and a
+    /// `program` runs there as with such a profile.
+    #[serde(default)]
+    pub machine: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, JsonSchema)]
@@ -866,7 +876,7 @@ pub enum MachineKind {
     Wsl,
 }
 
-/// A machine that sessions are on, other than this one.
+/// A machine that sessions are on, other than this one, or a distribution of WSL.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MachineEntry {
@@ -924,6 +934,10 @@ pub struct WorkspaceListed {
     /// Whether it is the workspace in use: the one of the tab on show in the window the
     /// user works in.
     pub current: bool,
+    /// The host its terminals start on, by the id `hosts.list` gives, where its profile
+    /// starts them on another machine, as a distribution of WSL; null for this machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
 }
 
 /// The pane that has the keyboard in the window the user works in.
@@ -985,8 +999,8 @@ pub struct HostSession {
     pub shown: bool,
 }
 
-/// A machine sessions can be on: this one, a Rex server the user added, or a machine a
-/// session reached over SSH or into WSL.
+/// A machine sessions can be on: this one, a Rex server the user added, a distribution
+/// of WSL (`idle` while no session is there), or a machine a session reached over SSH.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HostEntry {

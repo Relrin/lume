@@ -210,7 +210,9 @@ impl Services {
                     "no plugin that can be used adds the panel {panel}"
                 )));
             };
-            return self.panes.place_panel(panel, area, found.width).await;
+            // A plugin may move its panel without opening it, as it does when it starts.
+            let open = args.get("open").and_then(Value::as_bool).unwrap_or(true);
+            return self.panes.place_panel(panel, area, found.width, open).await;
         }
         if matches!(id, "lume.panel.show" | "lume.panel.close") {
             return self

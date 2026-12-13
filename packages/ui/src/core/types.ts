@@ -90,6 +90,8 @@ export interface WorkspaceList {
     readonly open?: boolean;
     /** Whether it holds the windows, and so is closed with them. */
     readonly holds?: boolean;
+    /** The profile its new terminals use, where it names one of its own. */
+    readonly profile?: string;
   }[];
 }
 

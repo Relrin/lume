@@ -439,7 +439,7 @@ impl Plugins {
 
     /// Checks that a plugin may run a program on a machine, has the user approve this
     /// use of it where each is approved, and gives back the machine.
-    async fn may_run_on(
+    pub(super) async fn may_run_on(
         &self,
         local: &str,
         id: &str,
@@ -533,7 +533,8 @@ impl Plugins {
         output.map_err(|error| from_machine(error, &machine))
     }
 
-    /// Starts a program on a machine.
+    /// Starts a program on a machine, with its input: open in a distribution of WSL,
+    /// which is reached from this machine, and closed elsewhere.
     pub(super) async fn spawn_on(
         &self,
         local: &str,
@@ -542,14 +543,45 @@ impl Plugins {
         args: Vec<String>,
         options: SpawnOptions,
         stop: Arc<Stop>,
-    ) -> Result<Begun, ApiError> {
+    ) -> Result<(Box<dyn Write + Send>, Begun), ApiError> {
         let machine = self.may_run_on(local, id, &program, &args).await?;
+        let asked = asked_of(program, args, options.cwd, options.env);
+        if let Some(start) = machine.wsl_start(&asked) {
+            asked
+                .check(lume_services::posix::Spelling::Posix)
+                .map_err(|error| from_machine(error, &machine))?;
+            let spawned = tokio::task::spawn_blocking(move || {
+                let program = lume_services::process::Program {
+                    grant: "wsl.exe".to_owned(),
+                    path: start.program,
+                };
+                let options = lume_services::process::SpawnOptions {
+                    cwd: None,
+                    env: start.env,
+                };
+                lume_services::process::spawn(&program, &start.args, options)
+            })
+            .await
+            .map_err(|error| api_error(ErrorCode::Failed, error.to_string()))?
+            .map_err(|error| from_machine(error, &machine))?;
+            let missing = || api_error(ErrorCode::Failed, "the program's streams were not opened");
+            let stdin = spawned.stdin.ok_or_else(missing)?;
+            let begun = Begun {
+                stdout: Box::new(spawned.stdout.ok_or_else(missing)?),
+                stderr: Box::new(spawned.stderr.ok_or_else(missing)?),
+                child: Arc::new(spawned.child),
+            };
+            if stop.asked() {
+                let _ = begun.child.kill();
+                return Err(api_error(ErrorCode::Stopped, format!("{local} stopped")));
+            }
+            return Ok((Box::new(stdin), begun));
+        }
         let runner = self
             .elsewhere
             .machines
             .runner(&machine)
             .map_err(|error| from_machine(error, &machine))?;
-        let asked = asked_of(program, args, options.cwd, options.env);
         let begun = runner.spawn(asked, Arc::clone(&stop)).await;
         self.elsewhere
             .machines
@@ -560,7 +592,7 @@ impl Plugins {
             let _ = begun.child.kill();
             return Err(api_error(ErrorCode::Stopped, format!("{local} stopped")));
         }
-        Ok(begun)
+        Ok((Box::new(NoInput), begun))
     }
 
     /// What installs may run where, as the settings window shows it.
@@ -712,6 +744,7 @@ pub(crate) mod tests {
         let launcher = Launcher::Wsl {
             distro: "Ubuntu".to_owned(),
             user: None,
+            command: Vec::new(),
         };
         services
             .state
@@ -787,6 +820,66 @@ pub(crate) mod tests {
             .into_iter()
             .find(|entry| entry.session == id)
             .unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_terminal_runs_a_program_in_a_distribution_where_the_user_agreed() {
+        let dir = TempDir::new("plugin-wsl-terminal");
+        let (services, _key, _noted) = with_plugin(&dir).await;
+        let file = services.config.dirs().config_file();
+        let mut text = std::fs::read_to_string(&file).unwrap();
+        text.push_str("\n[[profile]]\nid = \"ubuntu\"\nlauncher = \"wsl\"\ndistro = \"Ubuntu\"\n");
+        std::fs::write(&file, text).unwrap();
+        services.config.reload().unwrap();
+        services.panes.profiles.config_changed();
+        let spawn = |asked: Value| {
+            let asked: lume_plugin_api::types::SessionsSpawn =
+                serde_json::from_value(asked).unwrap();
+            services.plugins.spawn_session(PLUGIN, asked)
+        };
+        let in_profile = json!({
+            "profile": "ubuntu",
+            "options": { "program": "git", "args": ["log", "-1"], "cwd": "/home/me" },
+        });
+        // Not before the user agreed to the program on that machine.
+        let refused = spawn(in_profile.clone()).await.unwrap_err();
+        assert_eq!(
+            (refused.code, refused.kind.as_deref()),
+            (ErrorCode::Denied, Some(NOT_ALLOWED))
+        );
+        allow(&services, &["git"]);
+        let launcher_of = |opened: Value| {
+            let pane: lume_layout::PaneId = opened["pane"].as_str().unwrap().parse().unwrap();
+            match &services.panes.workspace().pane(pane).unwrap().content {
+                lume_layout::PaneContent::Terminal(terminal) => {
+                    (terminal.launcher.clone(), terminal.cwd.clone())
+                }
+                _ => panic!("not a terminal"),
+            }
+        };
+        let wanted = Launcher::Wsl {
+            distro: "Ubuntu".to_owned(),
+            user: None,
+            command: vec!["git".to_owned(), "log".to_owned(), "-1".to_owned()],
+        };
+        let opened = spawn(in_profile).await.unwrap();
+        assert_eq!(
+            launcher_of(opened),
+            (Some(wanted.clone()), Some("/home/me".to_owned()))
+        );
+        // The distribution named as a machine is the same.
+        let by_machine = json!({
+            "options": { "program": "git", "args": ["log", "-1"], "cwd": "/home/me", "machine": UBUNTU },
+        });
+        let opened = spawn(by_machine).await.unwrap();
+        assert_eq!(launcher_of(opened).0, Some(wanted));
+        // A program the plugin may not run there is refused, though the user agreed to
+        // another.
+        let other = json!({ "profile": "ubuntu", "options": { "program": "curl" } });
+        assert_eq!(spawn(other).await.unwrap_err().code, ErrorCode::Denied);
+        let nowhere = json!({ "options": { "program": "git", "machine": "wsl:Gone" } });
+        assert_eq!(spawn(nowhere).await.unwrap_err().code, ErrorCode::NotFound);
+        services.state.shutdown().await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -27,12 +27,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use lume_config::schema::OnSwitch;
-use lume_config::{Dirs, LayerInput, LayerKind, resolve_layers};
+use lume_config::{Dirs, LayerInput, LayerKind, WorkspaceSettings, resolve_layers};
 use lume_layout::{
     Group, GroupId, Intent, Loaded, NewContent, PaneContent, Shelved, SpawnRequest, Store,
     StoreError, Tab, Workspace, WorkspaceId, all_tabs, apply, check, keep_window_ids, valid_name,
 };
+use lume_proto::Launcher;
 use lume_proto::app::WorkspaceEntry;
+use lume_session::wsl;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -152,10 +154,13 @@ pub fn start_workspace(asked: Option<&str>, configured: &str, last: Option<Strin
     last.unwrap_or_else(|| WORKSPACE_NAME.to_owned())
 }
 
-/// The folder a workspace's file gives it, for a workspace that is not on show.
-fn root_of(dirs: &Dirs, name: &str) -> Option<String> {
+/// What a workspace's file says of its folder and its profile, for a workspace that is
+/// not on show.
+fn settings_of(dirs: &Dirs, name: &str) -> WorkspaceSettings {
     let file = dirs.workspace_file(name);
-    let text = std::fs::read_to_string(&file).ok()?;
+    let Ok(text) = std::fs::read_to_string(&file) else {
+        return WorkspaceSettings::default();
+    };
     let layered = resolve_layers(&[LayerInput {
         kind: LayerKind::Workspace {
             name: name.to_owned(),
@@ -163,7 +168,7 @@ fn root_of(dirs: &Dirs, name: &str) -> Option<String> {
         file,
         text,
     }]);
-    layered.workspace.root
+    layered.workspace
 }
 
 /// An id for a workspace that has none yet: sixteen hexadecimal digits nobody chose.
@@ -178,17 +183,28 @@ fn fresh_workspace_id() -> WorkspaceId {
     WorkspaceId::new(hasher.finish() | 1).expect("an odd number is not nought")
 }
 
-/// One new tab with a shell, started in `root` if there is one, as a workspace that
-/// has none is given.
-fn fresh_tabs(root: Option<String>) -> (Vec<Tab>, Vec<Group>) {
+/// How a workspace's new terminal starts: in its root if it has one, and with its own
+/// profile if it names one.
+fn fresh_request(settings: WorkspaceSettings) -> SpawnRequest {
+    let profile = settings
+        .default_profile
+        .map(|id| id.trim().to_owned())
+        .filter(|id| !id.is_empty());
+    SpawnRequest {
+        cwd: settings.root,
+        profile,
+        ..SpawnRequest::default()
+    }
+}
+
+/// One new tab with a shell, as a workspace that has none is given: started in its
+/// root if it has one, and running its own profile if it names one.
+fn fresh_tabs(settings: WorkspaceSettings) -> (Vec<Tab>, Vec<Group>) {
     let mut scratch = Workspace::new(fresh_workspace_id(), WORKSPACE_NAME);
     let made = apply(
         &mut scratch,
         Intent::WindowNew {
-            content: NewContent::Terminal(SpawnRequest {
-                cwd: root,
-                ..SpawnRequest::default()
-            }),
+            content: NewContent::Terminal(fresh_request(settings)),
             bounds: None,
         },
         None,
@@ -483,18 +499,22 @@ impl Panes {
         let workspaces = names
             .into_iter()
             .map(|name| {
-                let root = if name == active && own {
-                    self.config.current().workspace.root.clone()
+                let settings = if name == active && own {
+                    self.config.current().workspace.clone()
                 } else {
-                    root_of(dirs, &name)
+                    settings_of(dirs, &name)
                 };
                 let is_open = open.contains(&name);
                 let holds = own && name == shown.name;
                 WorkspaceEntry {
                     name,
-                    root,
+                    root: settings.root,
                     open: is_open,
                     holds,
+                    profile: settings
+                        .default_profile
+                        .map(|id| id.trim().to_owned())
+                        .filter(|id| !id.is_empty()),
                 }
             })
             .collect();
@@ -598,9 +618,17 @@ impl Panes {
         self.open_beside_layout(name).await
     }
 
-    /// Begins a workspace, its terminals starting in `root` if one is given, and opens
-    /// it.
-    pub async fn begin(&self, name: &str, root: Option<&str>) -> Result<(), CommandError> {
+    /// Begins a workspace, its terminals starting in `root` if one is given and running
+    /// `profile` if one is named, and opens it. A workspace whose profile starts a
+    /// distribution of WSL has a Linux path of that distribution for its root; a folder
+    /// inside a distribution given as a path of this machine makes a workspace of that
+    /// distribution.
+    pub async fn begin(
+        &self,
+        name: &str,
+        root: Option<&str>,
+        profile: Option<&str>,
+    ) -> Result<(), CommandError> {
         check_name(name)?;
         if self.store.contains(name).map_err(store_error)? || self.open_as(name).is_some() {
             return Err(CommandError::new(
@@ -608,21 +636,84 @@ impl Panes {
                 format!("there is already a workspace called `{name}`"),
             ));
         }
-        if let Some(root) = root {
-            if !Path::new(root).is_dir() {
-                return Err(CommandError::not_found(format!(
-                    "`{root}` is not a folder that is there"
-                )));
+        let (root, profile) = self.begun_where(root, profile).await?;
+        // Written first, so its first terminal starts there with its profile.
+        let config = Arc::clone(&self.config);
+        let wanted = name.to_owned();
+        tokio::task::spawn_blocking(move || {
+            if let Some(profile) = &profile {
+                config.set_workspace_profile(&wanted, Some(profile))?;
             }
-            // Written first, so its first terminal starts there.
-            let config = Arc::clone(&self.config);
-            let (wanted, root) = (name.to_owned(), root.to_owned());
-            tokio::task::spawn_blocking(move || config.set_workspace_root(&wanted, Some(&root)))
-                .await
-                .map_err(|error| CommandError::internal(error.to_string()))?
-                .map_err(CommandError::from)?;
-        }
+            if let Some(root) = &root {
+                config.set_workspace_root(&wanted, Some(root))?;
+            }
+            Ok::<_, lume_config::ConfigError>(())
+        })
+        .await
+        .map_err(|error| CommandError::internal(error.to_string()))?
+        .map_err(CommandError::from)?;
         self.switch(name, Find::New).await
+    }
+
+    /// The root and profile a workspace is begun with, once they are checked: the
+    /// profile is there, and the root is a folder where the profile's terminals run.
+    async fn begun_where(
+        &self,
+        root: Option<&str>,
+        profile: Option<&str>,
+    ) -> Result<(Option<String>, Option<String>), CommandError> {
+        let mut root = root.map(str::to_owned);
+        let mut profile = profile.map(str::to_owned);
+        // A folder inside a distribution, as Windows names it, is that distribution's.
+        if profile.is_none()
+            && let Some((distro, linux)) = root.as_deref().and_then(wsl::unc_to_linux)
+        {
+            let made = self
+                .profiles
+                .list()
+                .iter()
+                .find(|known| {
+                    !known.hidden
+                        && matches!(&known.launcher, Launcher::Wsl { distro: theirs, user: None, .. }
+                            if theirs.eq_ignore_ascii_case(&distro))
+                })
+                .map(|known| known.id.clone());
+            if let Some(id) = made {
+                profile = Some(id);
+                root = Some(linux);
+            }
+        }
+        let distro = match &profile {
+            Some(id) => {
+                let found = self.profiles.resolve(id).await.ok_or_else(|| {
+                    CommandError::not_found(format!("there is no profile called `{id}`"))
+                })?;
+                match found.launcher {
+                    Launcher::Wsl { distro, .. } => Some(distro),
+                    _ => None,
+                }
+            }
+            None => None,
+        };
+        let Some(asked) = root.clone() else {
+            return Ok((None, profile));
+        };
+        let missing =
+            || CommandError::not_found(format!("`{asked}` is not a folder that is there"));
+        let windows_path = match &distro {
+            Some(distro) if asked.starts_with('/') => {
+                wsl::linux_to_unc(distro, &asked).ok_or_else(missing)?
+            }
+            _ => asked.clone(),
+        };
+        // Looking into a distribution may start it, which takes a moment.
+        let there = tokio::task::spawn_blocking(move || Path::new(&windows_path).is_dir())
+            .await
+            .unwrap_or(false);
+        if !there {
+            return Err(missing());
+        }
+        Ok((root, profile))
     }
 
     /// Shows a tab of a workspace that is open, in the window the user works in if that
@@ -654,13 +745,13 @@ impl Panes {
             }
             None => {
                 let name = belongs.map_or_else(|| layout.name.clone(), str::to_owned);
-                let root = if belongs.is_none() {
-                    self.config.current().workspace.root.clone()
+                let settings = if belongs.is_none() {
+                    self.config.current().workspace.clone()
                 } else {
-                    root_of(self.config.dirs(), &name)
+                    settings_of(self.config.dirs(), &name)
                 };
                 self.config.set_workspace(Some(&name));
-                let (tabs, groups) = fresh_tabs(root);
+                let (tabs, groups) = fresh_tabs(settings);
                 self.adopt(belongs.map(str::to_owned), tabs, groups).await?;
             }
         }
@@ -695,9 +786,14 @@ impl Panes {
     async fn open_beside_layout(&self, name: &str) -> Result<(), CommandError> {
         let store = Arc::clone(&self.store);
         let wanted = name.to_owned();
-        let mut opened = tokio::task::spawn_blocking(move || open_workspace(&store, &wanted, None))
-            .await
-            .map_err(|error| CommandError::internal(error.to_string()))?;
+        let dirs = self.config.dirs().clone();
+        // A workspace begun here starts its first terminal as its file says.
+        let mut opened = tokio::task::spawn_blocking(move || {
+            let first = fresh_request(settings_of(&dirs, &wanted));
+            open_workspace(&store, &wanted, Some(first))
+        })
+        .await
+        .map_err(|error| CommandError::internal(error.to_string()))?;
         // Its programs may have been kept running while it was closed.
         self.keep_live_sessions(&mut opened.workspace).await;
         // A file that differs from the name asked for only in the case of its letters
@@ -705,7 +801,7 @@ impl Panes {
         let name = opened.workspace.name.clone();
         let (mut tabs, mut groups) = all_tabs(&opened.workspace);
         if tabs.is_empty() {
-            (tabs, groups) = fresh_tabs(root_of(self.config.dirs(), &name));
+            (tabs, groups) = fresh_tabs(settings_of(self.config.dirs(), &name));
         }
 
         // The settings of the workspace are in effect before its panes are, so the
@@ -749,8 +845,8 @@ impl Panes {
             .iter()
             .all(|window| window.centre.tabs.is_empty() && window.floating.is_empty());
         if empty {
-            let root = self.config.current().workspace.root.clone();
-            let (tabs, groups) = fresh_tabs(root);
+            let settings = self.config.current().workspace.clone();
+            let (tabs, groups) = fresh_tabs(settings);
             if let Err(error) = self.adopt(None, tabs, groups).await {
                 tracing::warn!(%error, "the empty window could not be given a tab");
             }
@@ -797,8 +893,8 @@ impl Panes {
         if every_tab_is_theirs {
             // A window is not left without a tab: the workspace that holds the layout
             // is given one.
-            let root = self.layout_root();
-            let (tabs, groups) = fresh_tabs(root);
+            let settings = self.layout_settings();
+            let (tabs, groups) = fresh_tabs(settings);
             self.adopt(None, tabs, groups).await?;
         }
         let keep = self.config.current().config.workspace.on_switch == OnSwitch::Keep;
@@ -833,13 +929,13 @@ impl Panes {
         Ok(())
     }
 
-    /// The folder the workspace that holds the layout gives its terminals.
-    fn layout_root(&self) -> Option<String> {
+    /// The folder and profile the workspace that holds the layout gives its terminals.
+    fn layout_settings(&self) -> WorkspaceSettings {
         let home = self.workspace().name;
         if self.config.workspace().as_deref() == Some(home.as_str()) {
-            return self.config.current().workspace.root.clone();
+            return self.config.current().workspace.clone();
         }
-        root_of(self.config.dirs(), &home)
+        settings_of(self.config.dirs(), &home)
     }
 
     /// Shows the workspace called `name` in place of the layout on show, whole, in the
@@ -868,9 +964,14 @@ impl Panes {
         self.save().await;
         let store = Arc::clone(&self.store);
         let wanted = name.to_owned();
-        let mut opened = tokio::task::spawn_blocking(move || open_workspace(&store, &wanted, None))
-            .await
-            .map_err(|error| CommandError::internal(error.to_string()))?;
+        let dirs = self.config.dirs().clone();
+        // A workspace begun here starts its first terminal as its file says.
+        let mut opened = tokio::task::spawn_blocking(move || {
+            let first = fresh_request(settings_of(&dirs, &wanted));
+            open_workspace(&store, &wanted, Some(first))
+        })
+        .await
+        .map_err(|error| CommandError::internal(error.to_string()))?;
         // Its programs may have been kept running while it was put away.
         self.keep_live_sessions(&mut opened.workspace).await;
         // The window the user works in stays open on the desktop.
@@ -1022,9 +1123,20 @@ impl Panes {
         Ok(())
     }
 
-    /// Removes a workspace that is not on show: both of its files.
+    /// Removes a workspace and both of its files. One open beside the workspace that
+    /// holds the windows is closed first; that one cannot be removed while it holds
+    /// them.
     pub async fn delete(&self, name: &str) -> Result<(), CommandError> {
         check_name(name)?;
+        match self.open_as(name) {
+            Some(None) => {
+                return Err(CommandError::bad_request(format!(
+                    "`{name}` holds the windows, and cannot be deleted while they are open"
+                )));
+            }
+            Some(Some(_)) => self.close_workspace(Some(name)).await?,
+            None => {}
+        }
         let _one_at_a_time = self.switching.lock().await;
         if self.open_as(name).is_some() {
             return Err(CommandError::bad_request(format!(
@@ -1179,7 +1291,10 @@ mod tests {
         let dirs = dir.dirs();
         std::fs::create_dir_all(dirs.workspaces_dir()).unwrap();
         std::fs::write(dirs.workspace_file("site"), "root = \"/srv/site\"\n").unwrap();
-        assert_eq!(root_of(&dirs, "site"), Some("/srv/site".to_owned()));
-        assert_eq!(root_of(&dirs, "none"), None);
+        assert_eq!(
+            settings_of(&dirs, "site").root,
+            Some("/srv/site".to_owned())
+        );
+        assert_eq!(settings_of(&dirs, "none").root, None);
     }
 }

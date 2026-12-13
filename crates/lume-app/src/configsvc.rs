@@ -399,6 +399,18 @@ impl ConfigService {
         Ok(())
     }
 
+    /// Sets or clears the profile the new terminals of the workspace called `name` use,
+    /// in that workspace's own file.
+    pub fn set_workspace_profile(
+        &self,
+        name: &str,
+        profile: Option<&str>,
+    ) -> Result<(), ConfigError> {
+        self.store.set_workspace_profile(name, profile)?;
+        self.announce();
+        Ok(())
+    }
+
     /// Writes a Rex server into the user's file, in place of the one labelled `was` if
     /// one is named.
     pub fn put_rex_host(&self, was: Option<&str>, entry: &RexHostEntry) -> Result<(), ConfigError> {

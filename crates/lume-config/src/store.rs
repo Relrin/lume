@@ -267,6 +267,24 @@ impl ConfigStore {
     /// Sets or clears the folder of the workspace called `name`, in that workspace's
     /// own file, and reads the files again if it is the active one.
     pub fn set_workspace_root(&self, name: &str, root: Option<&str>) -> Result<(), ConfigError> {
+        self.edit_workspace_file(name, |text| write::set_workspace_root(text, root))
+    }
+
+    /// Sets or clears the profile a workspace's new terminals use, in its file, and
+    /// reads the files again if it is the workspace in use.
+    pub fn set_workspace_profile(
+        &self,
+        name: &str,
+        profile: Option<&str>,
+    ) -> Result<(), ConfigError> {
+        self.edit_workspace_file(name, |text| write::set_workspace_profile(text, profile))
+    }
+
+    fn edit_workspace_file(
+        &self,
+        name: &str,
+        edit: impl FnOnce(&str) -> Result<String, String>,
+    ) -> Result<(), ConfigError> {
         check_workspace_name(name).map_err(ConfigError::BadName)?;
         let file = self.dirs.workspace_file(name);
         let text = if file.exists() {
@@ -275,11 +293,10 @@ impl ConfigStore {
         } else {
             String::new()
         };
-        let changed =
-            write::set_workspace_root(&text, root).map_err(|message| ConfigError::Syntax {
-                path: file.clone(),
-                message,
-            })?;
+        let changed = edit(&text).map_err(|message| ConfigError::Syntax {
+            path: file.clone(),
+            message,
+        })?;
         if changed != text {
             write::write_atomic(&file, &changed).map_err(|error| ConfigError::io(&file, error))?;
         }

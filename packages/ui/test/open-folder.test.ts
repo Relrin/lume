@@ -4,10 +4,12 @@ import type { FolderList } from "../src/core/types.ts";
 import {
   crumbsOf,
   cutPath,
+  folderHosts,
   folderName,
   folderView,
   freeName,
   into,
+  linuxPathOf,
   shownPath,
   upFrom,
 } from "../src/shell/open-folder.ts";
@@ -167,5 +169,43 @@ describe("the workspace a folder becomes", () => {
     expect(folderName("~")).toBe("home");
     expect(freeName("lume", ["default"])).toBe("lume");
     expect(freeName("lume", ["lume", "lume-2"])).toBe("lume-3");
+  });
+});
+
+describe("the hosts a folder is opened on", () => {
+  const local = { id: "local", label: "This PC", system: "Windows" };
+  const wsl = (id: string, distro: string, user?: string, hidden = false) => ({
+    id,
+    hidden,
+    launcher: { type: "wsl" as const, distro, ...(user === undefined ? {} : { user }) },
+  });
+
+  it("are this machine, then each distribution a listed profile starts, once", () => {
+    const hosts = folderHosts(local, [
+      {
+        id: "auto.pwsh",
+        hidden: false,
+        launcher: { type: "shell", program: "pwsh", args: [], login: false },
+      },
+      wsl("auto.wsl.Ubuntu", "Ubuntu"),
+      wsl("ubuntu-again", "Ubuntu"),
+      wsl("root-box", "Ubuntu", "root"),
+      wsl("auto.wsl.Gone", "Gone", undefined, true),
+    ]);
+    expect(hosts.map((host) => [host.id, host.label, host.profile])).toEqual([
+      ["local", "This PC", undefined],
+      ["wsl:Ubuntu", "Ubuntu", "auto.wsl.Ubuntu"],
+      ["wsl:root@Ubuntu", "root@Ubuntu", "root-box"],
+    ]);
+    expect(hosts[2]).toMatchObject({ distro: "Ubuntu", user: "root", system: "WSL" });
+  });
+
+  it("take a distribution's folder picked in Explorer as its Linux path", () => {
+    expect(linuxPathOf("\\\\wsl.localhost\\Ubuntu\\home\\ana\\site", "Ubuntu")).toBe(
+      "/home/ana/site",
+    );
+    expect(linuxPathOf("\\\\wsl$\\ubuntu", "Ubuntu")).toBe("/");
+    expect(linuxPathOf("\\\\wsl.localhost\\Debian\\etc", "Ubuntu")).toBeNull();
+    expect(linuxPathOf("C:\\Users\\ana", "Ubuntu")).toBeNull();
   });
 });

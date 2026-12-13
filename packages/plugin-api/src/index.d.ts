@@ -293,8 +293,8 @@ export interface Grant {
 }
 
 /**
- * A machine sessions can be on: this one, a Rex server the user added, or a machine a
- * session reached over SSH or into WSL.
+ * A machine sessions can be on: this one, a Rex server the user added, a distribution
+ * of WSL (`idle` while no session is there), or a machine a session reached over SSH.
  */
 export interface HostEntry {
   /**
@@ -420,7 +420,7 @@ export interface LayoutApply {
 }
 
 /**
- * A machine that sessions are on, other than this one.
+ * A machine that sessions are on, other than this one, or a distribution of WSL.
  */
 export interface MachineEntry {
   /**
@@ -984,6 +984,12 @@ export interface SessionSpawnOptions {
    */
   env?: Record<string, string>;
   /**
+   * A distribution of WSL to open it in, by the id `machines.list` gives, where no
+   * profile is named: the profile that starts that distribution is used, and a
+   * `program` runs there as with such a profile.
+   */
+  machine?: string;
+  /**
    * The pane it opens beside, for `right` and `down`: the pane that has the keyboard
    * if left out.
    */
@@ -991,7 +997,10 @@ export interface SessionSpawnOptions {
   place?: SpawnPlace;
   /**
    * A program to run in it in place of the profile's shell, by its name alone, as
-   * `claude`. The plugin needs the `process.run` permission over it as well.
+   * `claude`. The plugin needs the `process.run` permission over it as well. With a
+   * profile that starts a distribution of WSL the program runs there, and the plugin
+   * needs `process.run-elsewhere` over it and the user's yes to that machine
+   * (`machines.allow`) instead; the session's `program` is then the program's name.
    */
   program?: string;
 }
@@ -1054,8 +1063,9 @@ export interface SpawnOptions {
   cwd?: string;
   env?: Record<string, string>;
   /**
-   * The machine it runs on, as for `process.run`. A program started on another
-   * machine reads nothing: its input is closed.
+   * The machine it runs on, as for `process.run`. A program started in a
+   * distribution of WSL reads its input as one started here does; on a machine
+   * reached over SSH or a Rex server it reads nothing: its input is closed.
    */
   machine?: string;
 }
@@ -1082,7 +1092,8 @@ export type SpawnPlace =
  */
 export interface Spawned {
   /**
-   * The system's number of the process; 0 on another machine.
+   * The system's number of the process: of `wsl.exe` for one in a distribution of
+   * WSL, and 0 on a machine reached over SSH or a Rex server.
    */
   pid: number;
   /**
@@ -1228,7 +1239,7 @@ export type Topic =
   | "workspaces"
   /**
    * The machines sessions are on: a server connected, lost or reached faster, a
-   * session begun or ended on one.
+   * session begun or ended on one, a distribution of WSL found or gone.
    */
   | "hosts"
   /**
@@ -1364,6 +1375,11 @@ export interface WorkspaceListed {
    * windows. Others that are open are open beside it.
    */
   holds: boolean;
+  /**
+   * The host its terminals start on, by the id `hosts.list` gives, where its profile
+   * starts them on another machine, as a distribution of WSL; null for this machine.
+   */
+  host?: string;
   name: string;
   /**
    * Whether its tabs are in the windows.
@@ -1597,7 +1613,8 @@ export interface LumeCalls {
   readonly hosts: {
     /**
      * The machines sessions can be on: this one first, then the Rex servers the user
-     *  added, connected or not, then the machines sessions reached over SSH or into WSL.
+     *  added, connected or not, then the distributions of WSL that profiles start, a
+     *  session there or not, and the machines sessions reached over SSH.
      *
      * Needs the `workspace.read` permission.
      */
@@ -1651,7 +1668,8 @@ export interface LumeCalls {
   };
   readonly machines: {
     /**
-     * The other machines that sessions are on, where plugins can run programs.
+     * The other machines that sessions are on, where plugins can run programs, and
+     *  every distribution of WSL that a profile starts, whether or not a session is there.
      *
      * Needs the `workspace.read` permission.
      */

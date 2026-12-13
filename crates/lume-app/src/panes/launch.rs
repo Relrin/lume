@@ -124,10 +124,11 @@ pub(super) fn same_place(one: &Launcher, other: &Launcher) -> bool {
     match (one, other) {
         (Launcher::Shell { .. }, Launcher::Shell { .. }) => true,
         (
-            Launcher::Wsl { distro, user },
+            Launcher::Wsl { distro, user, .. },
             Launcher::Wsl {
                 distro: other_distro,
                 user: other_user,
+                ..
             },
         ) => distro.eq_ignore_ascii_case(other_distro) && user == other_user,
         _ => false,
@@ -148,7 +149,15 @@ pub(super) fn plan_start(
 
     let from_profile = profile.and_then(|profile| profile.cwd.as_deref());
     let cwd = match &launcher {
-        Launcher::Wsl { .. } => distro_dir(request.cwd.as_deref().or(from_profile)),
+        // A workspace whose root is a Linux path has its distribution's terminals start
+        // there, as new panes are set to.
+        Launcher::Wsl { .. } => {
+            let in_root = request.cwd.is_some() || new_panes != NewPaneCwd::Home;
+            let linux_root = root
+                .filter(|_| in_root)
+                .filter(|root| root.starts_with('/'));
+            distro_dir(request.cwd.as_deref().or(from_profile).or(linux_root))
+        }
         // The directory is the other machine's business.
         Launcher::Ssh { .. } => None,
         _ => {

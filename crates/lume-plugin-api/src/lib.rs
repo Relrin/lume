@@ -258,7 +258,8 @@ api! {
     /// Starts a program the plugin may run and leaves it running, with its input and
     /// output as streams.
     ProcessSpawn = "process.spawn"(program, args, options): ProcessSpawn => Spawned, needs "process.run";
-    /// The other machines that sessions are on, where plugins can run programs.
+    /// The other machines that sessions are on, where plugins can run programs, and
+    /// every distribution of WSL that a profile starts, whether or not a session is there.
     MachinesList = "machines.list"(): Nothing => Vec<MachineEntry>, needs "workspace.read";
     /// Asks the user to let the plugin run its programs on a machine, and says whether
     /// they did. Their yes is kept until they take it back. To be called when the user
@@ -320,7 +321,8 @@ api! {
     /// to. Those of a server's layout are no workspace's, and are left out.
     WorkspacePanes = "workspace.panes"(): Nothing => Vec<PaneWorkspace>, needs "workspace.read";
     /// The machines sessions can be on: this one first, then the Rex servers the user
-    /// added, connected or not, then the machines sessions reached over SSH or into WSL.
+    /// added, connected or not, then the distributions of WSL that profiles start, a
+    /// session there or not, and the machines sessions reached over SSH.
     HostsList = "hosts.list"(): Nothing => Vec<HostEntry>, needs "workspace.read";
     /// Shows a session of a Rex server in the window the user works in, as choosing it
     /// in the title bar does: one of its sessions, or a new one. Refused while no

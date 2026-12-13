@@ -249,7 +249,11 @@ fn launch_on(
             }
             Ok(Launch { command, program })
         }
-        Launcher::Wsl { distro, user } => {
+        Launcher::Wsl {
+            distro,
+            user,
+            command: program_there,
+        } => {
             check_word("distribution's name", &distro)?;
             if let Some(user) = &user {
                 check_word("user's name", user)?;
@@ -266,6 +270,14 @@ fn launch_on(
                 .filter(|dir| !dir.is_empty())
                 .unwrap_or_else(|| WSL_HOME.to_owned());
             command = command.arg("--cd").arg(dir);
+            // A program in place of the shell is run as it is, with no shell to read
+            // its words.
+            if !program_there.is_empty() {
+                command = command.arg("--exec");
+                for word in &program_there {
+                    command = command.arg(word);
+                }
+            }
             // A session that lists the crossing variables itself is listing them in
             // place of the user's own list, as setting any variable does.
             let inherited = (machine.var)(WSLENV);
@@ -278,7 +290,7 @@ fn launch_on(
             command.env = env;
             // The shell inside is asked to report through variables, which reach it
             // only if they are listed with the rest.
-            let more = match scripts {
+            let more = match scripts.filter(|_| program_there.is_empty()) {
                 Some(scripts) => integration::hook_distro(&mut command.env, scripts, own),
                 None => Vec::new(),
             };
@@ -359,6 +371,7 @@ mod tests {
         Launcher::Wsl {
             distro: distro.to_owned(),
             user: user.map(str::to_owned),
+            command: Vec::new(),
         }
     }
 
@@ -656,6 +669,40 @@ mod tests {
         })
         .unwrap();
         assert_eq!(words(&launch.command), ["-d", "Debian", "--cd", "~"]);
+    }
+
+    #[test]
+    fn a_distribution_runs_a_program_in_place_of_its_shell_with_no_shell_to_read_it() {
+        let root = folder("Windows");
+        let program = file(&root, &["System32", "wsl.exe"]);
+        let scripts = PathBuf::from(folder("scripts"));
+        let launcher = Launcher::Wsl {
+            distro: "Ubuntu".to_owned(),
+            user: None,
+            command: vec!["claude".to_owned(), "--resume".to_owned(), "a b".to_owned()],
+        };
+        let mut asked = spec(launcher);
+        asked.cwd = Some("/home/ana/site".to_owned());
+        let launch = with_files(Os::Windows, Some(&root), &[], &[&program], |machine| {
+            launch_on(asked, Some(&scripts), machine)
+        })
+        .unwrap();
+        assert_eq!(
+            words(&launch.command),
+            [
+                "-d",
+                "Ubuntu",
+                "--cd",
+                "/home/ana/site",
+                "--exec",
+                "claude",
+                "--resume",
+                "a b"
+            ]
+        );
+        // There is no shell to report what it does.
+        assert_eq!(set_to(&launch.command, "LUME_SHELL_INTEGRATION_DIR"), None);
+        assert_eq!(set_to(&launch.command, "ZDOTDIR"), None);
     }
 
     #[test]

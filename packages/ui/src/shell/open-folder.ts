@@ -11,7 +11,67 @@
 
 import { createStore, type StoreApi } from "zustand/vanilla";
 
-import type { FolderList } from "../core/types.ts";
+import type { FolderList, Profile } from "../core/types.ts";
+
+/** A machine the dialog lists folders of: this one, or a distribution of WSL. */
+export interface FolderHost {
+  /** The id hosts are listed under: `local`, or `wsl:[user@]distro`. */
+  readonly id: string;
+  readonly label: string;
+  /** What it runs, shown beside its name. */
+  readonly system: string;
+  /** The distribution and its user, for one of WSL. */
+  readonly distro?: string;
+  readonly user?: string;
+  /** The profile a workspace opened on it starts its terminals with. */
+  readonly profile?: string;
+}
+
+/**
+ * The machines the dialog offers: this one, then each distribution of WSL a profile
+ * that is listed starts, once, by its name.
+ */
+export function folderHosts(
+  local: FolderHost,
+  profiles: readonly Pick<Profile, "id" | "launcher" | "hidden">[],
+): readonly FolderHost[] {
+  const hosts: FolderHost[] = [local];
+  for (const profile of profiles) {
+    const launcher = profile.launcher;
+    if (profile.hidden || launcher.type !== "wsl") continue;
+    const label = launcher.user ? `${launcher.user}@${launcher.distro}` : launcher.distro;
+    const id = `wsl:${label}`;
+    if (hosts.some((host) => host.id === id)) continue;
+    hosts.push({
+      id,
+      label,
+      system: "WSL",
+      distro: launcher.distro,
+      ...(launcher.user ? { user: launcher.user } : {}),
+      profile: profile.id,
+    });
+  }
+  return hosts;
+}
+
+/**
+ * The Linux path of a folder of a distribution that Windows names
+ * `\\wsl.localhost\<distro>\…` or `\\wsl$\<distro>\…`, if it is one of `distro`.
+ */
+export function linuxPathOf(path: string, distro: string): string | null {
+  const parts = path.split(/[\\/]/);
+  if (parts[0] !== "" || parts[1] !== "") return null;
+  const host = (parts[2] ?? "").toLowerCase();
+  if (host !== "wsl.localhost" && host !== "wsl$") return null;
+  if ((parts[3] ?? "").toLowerCase() !== distro.toLowerCase()) return null;
+  return (
+    "/" +
+    parts
+      .slice(4)
+      .filter((part) => part !== "")
+      .join("/")
+  );
+}
 
 /** A workspace that has a folder: it is what was opened lately. */
 export interface RecentFolder {
@@ -265,15 +325,18 @@ export function upFrom(typed: string): string {
 
 /** Whether the dialog is open, and how it was opened. */
 export interface FolderDialogState {
-  /** Whether it is on show, and whether a key opened it, which shows it at once. */
-  readonly open: { readonly keyboard: boolean } | null;
-  show(keyboard: boolean): void;
+  /**
+   * Whether it is on show, whether a key opened it, which shows it at once, and the
+   * host it opens on, by the id hosts are listed under, where one was asked for.
+   */
+  readonly open: { readonly keyboard: boolean; readonly host?: string } | null;
+  show(keyboard: boolean, host?: string): void;
   close(): void;
 }
 
 /** The dialog of this page: a window has one. */
 export const folderDialog: StoreApi<FolderDialogState> = createStore<FolderDialogState>((set) => ({
   open: null,
-  show: (keyboard) => set({ open: { keyboard } }),
+  show: (keyboard, host) => set({ open: host === undefined ? { keyboard } : { keyboard, host } }),
   close: () => set({ open: null }),
 }));

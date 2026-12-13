@@ -543,6 +543,7 @@ async fn what_a_server_cannot_do_is_refused_without_asking_it() {
                     launcher: Some(Launcher::Wsl {
                         distro: "Ubuntu".to_owned(),
                         user: None,
+                        command: Vec::new(),
                     }),
                     ..SpawnRequest::default()
                 }),

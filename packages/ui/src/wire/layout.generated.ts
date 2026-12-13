@@ -585,6 +585,11 @@ export type Launcher =
    */
   | {
       readonly type: "wsl";
+      /**
+       * A program to run there in place of the user's shell, with its words. It is
+       * run as it is, with no shell to read it.
+       */
+      readonly command?: readonly string[];
       readonly distro: string;
       /**
        * The distribution's user to start as. `None` is the distribution's default.

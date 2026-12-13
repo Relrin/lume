@@ -1444,7 +1444,11 @@ mod real_shells {
         let root = scratch("wsl");
         let scripts = install(&root).unwrap();
         let asked = spec(
-            Launcher::Wsl { distro, user: None },
+            Launcher::Wsl {
+                distro,
+                user: None,
+                command: Vec::new(),
+            },
             &[("HISTFILE", "/dev/null"), ("PS1", "[\\w]\\$ ")],
         );
         let Launch { mut command, .. } = launch(asked, Some(&scripts)).unwrap();

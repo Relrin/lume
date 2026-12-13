@@ -1900,12 +1900,13 @@ impl Plugins {
         args: Option<Value>,
     ) -> Result<Value, ApiError> {
         let command = if id.starts_with("lume.") {
-            let allowed = match plugin_access(id) {
+            let access = plugin_access(id);
+            let allowed = match access {
                 PluginAccess::Open => Ok(()),
                 PluginAccess::UserOnly => {
                     Err(format!("{id} is run by the user only, not by plugins"))
                 }
-                PluginAccess::Needs(permission) => {
+                PluginAccess::Needs(permission) | PluginAccess::Asks(permission) => {
                     let granted = self
                         .inner()
                         .loaded
@@ -1922,6 +1923,9 @@ impl Plugins {
                 }
             };
             allowed.map_err(|message| api_error(ErrorCode::Denied, message))?;
+            if matches!(access, PluginAccess::Asks(_)) {
+                self.ask_before(local, id, args.as_ref()).await?;
+            }
             id.to_owned()
         } else if id.contains(':') {
             return Err(api_error(

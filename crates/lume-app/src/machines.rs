@@ -98,7 +98,7 @@ impl Machine {
     /// can run programs on. `profile` is what the profile it was started from is called.
     fn of(launcher: &Launcher, profile: Option<String>) -> Option<Self> {
         match launcher {
-            Launcher::Wsl { distro, user } => {
+            Launcher::Wsl { distro, user, .. } => {
                 let label = match user {
                     Some(user) => format!("{user}@{distro}"),
                     None => distro.clone(),
@@ -198,12 +198,44 @@ impl Machine {
         }
     }
 
+    /// How a program is started in the distribution of WSL this is, with its input
+    /// open: `wsl.exe` on this machine, with the program and its words after `--exec`
+    /// so that no shell reads them, and the variables asked for passed in through
+    /// `WSLENV`. `None` for a machine that is not a distribution, or where WSL is not
+    /// installed.
+    pub fn wsl_start(&self, asked: &Asked) -> Option<WslStart> {
+        let Reach::Launched(Launcher::Wsl { distro, user, .. }) = &self.reach else {
+            return None;
+        };
+        let program = wsl::program()?;
+        let mut args = vec!["-d".to_owned(), distro.clone()];
+        if let Some(user) = user {
+            args.extend(["-u".to_owned(), user.clone()]);
+        }
+        let folder = asked.folder.clone().unwrap_or_else(|| "~".to_owned());
+        args.extend(["--cd".to_owned(), folder, "--exec".to_owned()]);
+        args.push(asked.program.clone());
+        args.extend(asked.args.iter().cloned());
+        let mut env = vec![("WSL_UTF8".to_owned(), "1".to_owned())];
+        env.extend(asked.env.iter().cloned());
+        if !asked.env.is_empty() {
+            let mut shared: Vec<String> = std::env::var("WSLENV")
+                .ok()
+                .filter(|kept| !kept.is_empty())
+                .into_iter()
+                .collect();
+            shared.extend(asked.env.iter().map(|(name, _)| name.clone()));
+            env.push(("WSLENV".to_owned(), shared.join(":")));
+        }
+        Some(WslStart { program, args, env })
+    }
+
     fn door(&self) -> Result<Door, ServiceError> {
         match &self.reach {
             Reach::Launched(launcher @ Launcher::Ssh { .. }) => reached(launcher)
                 .ok_or_else(|| ServiceError::invalid("not a machine reached over SSH"))?
                 .door(&self.label, None),
-            Reach::Launched(Launcher::Wsl { distro, user }) => {
+            Reach::Launched(Launcher::Wsl { distro, user, .. }) => {
                 let program = wsl::program()
                     .ok_or_else(|| ServiceError::unavailable("WSL is not installed"))?;
                 let mut args = vec!["-d".to_owned(), distro.clone()];
@@ -229,6 +261,20 @@ impl Machine {
             ))),
         }
     }
+}
+
+/// The id of the machine what a launcher starts runs on, if it is another one that
+/// plugins can run programs on.
+pub fn machine_id_of(launcher: &Launcher) -> Option<String> {
+    Machine::of(launcher, None).map(|machine| machine.id)
+}
+
+/// How a program is started in a distribution of WSL from this machine.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WslStart {
+    pub program: std::path::PathBuf,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
 }
 
 /// How an SSH launcher reaches its machine.
@@ -573,13 +619,43 @@ impl AppState {
     }
 
     /// The machines that sessions are on, other than this one, by their ids. A server's
-    /// is one while it can be used.
+    /// is one while it can be used, and a distribution of WSL that a profile starts is
+    /// one whether or not a session is there: nothing but `wsl.exe` is needed to reach it.
     pub fn machines(&self) -> BTreeMap<String, Machine> {
         self.machines_but(None)
     }
 
+    /// The distributions of WSL that the profiles start, as machines.
+    pub fn distros(&self) -> Vec<Machine> {
+        let Some(panes) = self.panes() else {
+            return Vec::new();
+        };
+        panes
+            .profiles
+            .list()
+            .iter()
+            .filter(|profile| !profile.hidden && matches!(profile.launcher, Launcher::Wsl { .. }))
+            .filter_map(|profile| Machine::of(&profile.launcher, None))
+            .collect()
+    }
+
     /// The same, as if a session that is ending were gone already.
     pub fn machines_but(&self, ending: Option<&SessionKey>) -> BTreeMap<String, Machine> {
+        let mut machines: BTreeMap<String, Machine> = self
+            .distros()
+            .into_iter()
+            .map(|machine| (machine.id.clone(), machine))
+            .collect();
+        machines.extend(self.in_use_but(ending));
+        machines
+    }
+
+    /// The machines that sessions are on now, and the servers that can be used.
+    pub fn machines_in_use(&self) -> BTreeMap<String, Machine> {
+        self.in_use_but(None)
+    }
+
+    fn in_use_but(&self, ending: Option<&SessionKey>) -> BTreeMap<String, Machine> {
         let launched: Vec<Machine> = self
             .reports()
             .launched_all()
@@ -614,6 +690,7 @@ mod tests {
         Launcher::Wsl {
             distro: "Ubuntu".to_owned(),
             user: user.map(str::to_owned),
+            command: Vec::new(),
         }
     }
 

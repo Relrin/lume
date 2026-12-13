@@ -422,9 +422,17 @@ export class CoreClient {
     return this.transport.command("workspaces_list");
   }
 
-  /** The folders inside a folder on this machine; `~` is the home folder. */
-  foldersList(path: string): Promise<FolderList> {
-    return this.transport.command("folders_list", { path });
+  /**
+   * The folders inside a folder on this machine, or inside a distribution of WSL where
+   * one is named, as its `user` (its default one where none is) sees it; `~` is the
+   * home folder.
+   */
+  foldersList(path: string, distro?: string, user?: string): Promise<FolderList> {
+    return this.transport.command("folders_list", {
+      path,
+      ...(distro === undefined ? {} : { distro }),
+      ...(user === undefined ? {} : { user }),
+    });
   }
 
   /** The text on the system clipboard, or nothing when it holds no text. */

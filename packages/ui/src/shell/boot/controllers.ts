@@ -165,7 +165,7 @@ export function createCommands(deps: CommandsDeps): Commands {
       else tabUi.getState().startRename(layout.getState().paneTabs[pane] ?? null);
     },
     answerPrompt: (proceed, item) => prompts.answerCurrent(proceed, item),
-    openFolder: () => folderDialog.getState().show(false),
+    openFolder: (host) => folderDialog.getState().show(false, host),
     addConnection: (kind, address) => connectionDialog.getState().add(kind, true, address),
     rexHost: (named) => rexHostNamed(rex.getState().list, named),
     failed: (message) => notices.push("error", sentence(message)),

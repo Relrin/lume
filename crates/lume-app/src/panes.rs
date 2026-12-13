@@ -94,6 +94,7 @@ pub(crate) fn now_unix_ms() -> u64 {
 
 mod launch;
 mod layout_files;
+pub(crate) mod panels;
 
 use launch::*;
 pub use layout_files::{LayoutOpened, LayoutReapplied, LayoutSaved};
@@ -134,7 +135,7 @@ impl PaneSpawner {
             None => request
                 .profile
                 .clone()
-                .or_else(|| self.profiles.default_id()),
+                .or_else(|| self.profiles.unnamed_id()),
         };
         let profile = match &wanted {
             Some(id) => self.profiles.resolve(id).await,
@@ -282,7 +283,7 @@ impl Spawner for PaneSpawner {
             None => request
                 .profile
                 .clone()
-                .or_else(|| self.profiles.default_id()),
+                .or_else(|| self.profiles.unnamed_id()),
         };
         let profile = match &wanted {
             Some(id) => {
@@ -489,8 +490,12 @@ pub struct Panes {
     /// another.
     focus_seen: Mutex<Option<Option<PaneId>>>,
     /// Where plugins' panels were placed, by the panel's id: a side, or folded away
-    /// (`None`). A window that shows one later puts it there.
+    /// (`None`). A window that shows one later puts it there. Kept from one run to the
+    /// next.
     placed: Mutex<HashMap<String, Option<Area>>>,
+    /// The plugins' panels as they were last written to the application's state: they
+    /// are laid over every layout that is loaded.
+    panels: Mutex<panels::Panels>,
 }
 
 /// Something that is told of a pane, by its id.
@@ -521,6 +526,14 @@ impl Panes {
             .iter()
             .map(|warning| json!({ "type": "notice", "level": "warning", "message": warning }))
             .collect();
+        // The plugins' panels the windows had when the application last ran, whichever
+        // workspace's file holds the windows now.
+        let kept = panels::read(&config.dirs().state);
+        for intent in panels::restoring(&opened.workspace, &kept.panels) {
+            if let Err(error) = lume_layout::apply(&mut opened.workspace, intent, None) {
+                tracing::debug!(%error, "a plugin's panel could not be put back");
+            }
+        }
         let profiles = ProfileService::new(Arc::clone(&config));
         let spawner = Arc::new(PaneSpawner {
             state: Arc::downgrade(state),
@@ -557,7 +570,8 @@ impl Panes {
             workspaces_seen: Mutex::new(None),
             focus_told: Mutex::new(Vec::new()),
             focus_seen: Mutex::new(None),
-            placed: Mutex::new(HashMap::new()),
+            placed: Mutex::new(kept.placed.clone().into_iter().collect()),
+            panels: Mutex::new(kept),
         });
         panes.sync_tab_panel().await;
         (panes, opened.fresh)
@@ -756,8 +770,33 @@ impl Panes {
         if let Some(answer) = self.ask_server(&intent).await {
             return answer;
         }
-        let intent = self.sized(intent).await;
+        let intent = self.pinned(self.sized(intent).await);
         Ok(self.layout.apply(intent).await?)
+    }
+
+    /// Has a new terminal that names neither a profile nor a program run the profile of
+    /// the workspace in use, where that workspace names its own: the terminal is that
+    /// workspace's, and starts with its profile again later, whichever workspace is in
+    /// use then.
+    fn pinned(&self, mut intent: Intent) -> Intent {
+        let resolved = self.config.current();
+        let Some(profile) = resolved
+            .workspace
+            .default_profile
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        else {
+            return intent;
+        };
+        if let Some(NewContent::Terminal(request)) = intent.new_content_mut()
+            && request.profile.is_none()
+            && request.launcher.is_none()
+            && request.session.is_none()
+        {
+            request.profile = Some(profile.to_owned());
+        }
+        intent
     }
 
     /// Applies an intent on the application's own behalf.
@@ -1144,6 +1183,9 @@ impl Panes {
     async fn follow(self: Arc<Self>, mut changes: ChangeStream, shell: Arc<dyn Shell>) {
         // When the workspace first and last changed since it was written.
         let mut unsaved: Option<(Instant, Instant)> = None;
+        // How many times the layout was replaced whole, as last seen: a layout told
+        // again whole to a follower that fell behind is not another one.
+        let mut epoch_seen = self.layout.snapshot().epoch;
         loop {
             // Which session a pane shows is written at once when sessions outlive the
             // application: an application that is ended a moment later finds its
@@ -1175,6 +1217,7 @@ impl Panes {
                     revision,
                     changes,
                 } => {
+                    epoch_seen = epoch;
                     let notice = json!({
                         "type": "layout_changed",
                         "epoch": epoch,
@@ -1233,6 +1276,10 @@ impl Panes {
                     }
                     self.workspaces_may_have_changed();
                     self.focus_may_have_changed();
+                    if epoch_seen != snapshot.epoch {
+                        self.restore_panels(&snapshot.workspace).await;
+                    }
+                    epoch_seen = snapshot.epoch;
                 }
             }
             let now = Instant::now();
@@ -1482,6 +1529,8 @@ impl Panes {
     pub(crate) async fn save(&self) {
         let _one_at_a_time = self.saving.lock().await;
         let workspace = self.workspace();
+        // The plugins' panels are the application's, whatever layout is on show.
+        self.save_panels(&workspace).await;
         // A copy of a server's layout is the server's to keep.
         if workspace.backend.is_some() {
             return;
@@ -1514,6 +1563,11 @@ impl Panes {
         if self.closing.swap(true, Ordering::Relaxed) {
             return;
         }
+        if let Some(changed) = self.panels_changed(&self.workspace())
+            && let Err(error) = panels::write(&self.config.dirs().state, &changed)
+        {
+            tracing::error!(%error, "the plugins' panels could not be saved");
+        }
         if self.workspace().backend.is_some() {
             return;
         }
@@ -1525,6 +1579,52 @@ impl Panes {
                 .save(&file, env!("CARGO_PKG_VERSION"), now_unix_ms());
             if let Err(error) = saved {
                 tracing::error!(%error, workspace = file.name, "a workspace could not be saved");
+            }
+        }
+    }
+
+    /// What is to be kept of the plugins' panels now, if that is not what was last
+    /// written; it is taken to be written.
+    fn panels_changed(&self, workspace: &Workspace) -> Option<panels::Panels> {
+        let now = panels::Panels {
+            panels: panels::taken(workspace),
+            placed: lock(&self.placed)
+                .iter()
+                .map(|(id, area)| (id.clone(), *area))
+                .collect(),
+        };
+        let mut kept = lock(&self.panels);
+        if *kept == now {
+            return None;
+        }
+        *kept = now.clone();
+        Some(now)
+    }
+
+    /// Writes what is kept of the plugins' panels, if it changed.
+    async fn save_panels(&self, workspace: &Workspace) {
+        let Some(changed) = self.panels_changed(workspace) else {
+            return;
+        };
+        let state = self.config.dirs().state.clone();
+        let written = tokio::task::spawn_blocking(move || panels::write(&state, &changed)).await;
+        match written {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::error!(%error, "the plugins' panels could not be saved"),
+            Err(error) => tracing::error!(%error, "the plugins' panels could not be saved"),
+        }
+    }
+
+    /// Lays the plugins' panels that were kept over a layout that was just put on show,
+    /// which may come from an older file.
+    async fn restore_panels(&self, workspace: &Workspace) {
+        if workspace.backend.is_some() {
+            return;
+        }
+        let kept = lock(&self.panels).panels.clone();
+        for intent in panels::restoring(workspace, &kept) {
+            if let Err(error) = self.layout.apply_core(intent).await {
+                tracing::debug!(%error, "a plugin's panel could not be put back");
             }
         }
     }
@@ -1669,12 +1769,16 @@ impl Panes {
     /// Places a plugin's panel in every window that has it: at a side, moved to its
     /// start and opened, or with `None` its side folded away. Windows that show it from
     /// then on put it at that side. A side it is the first panel of is made `width`
-    /// wide, if the panel asks to be, as when a window first shows it.
+    /// wide, if the panel asks to be, as when a window first shows it. Without `open`,
+    /// a panel that is moved is left shown or folded away as it was, and one that is at
+    /// its side already is left as it is. Where it was placed is kept from one run to
+    /// the next.
     pub async fn place_panel(
         &self,
         id: &str,
         area: Option<Area>,
         width: Option<u16>,
+        open: bool,
     ) -> Result<(), CommandError> {
         let panel = PanelId::new(id)
             .map_err(|why| CommandError::bad_request(format!("`{id}` is not a panel id: {why}")))?;
@@ -1703,6 +1807,10 @@ impl Panes {
                     .await?;
                 continue;
             };
+            let shown = !window.dock.area(have).collapsed;
+            if !open && have == area {
+                continue;
+            }
             if have != area {
                 if let Some(size) = width.filter(|_| window.dock.area(area).panels.is_empty()) {
                     self.layout
@@ -1726,10 +1834,12 @@ impl Panes {
                 .apply_core(Intent::PanelToggle {
                     window: window.id,
                     area,
-                    on: Some(true),
+                    on: Some(open || shown),
                 })
                 .await?;
         }
+        let _one_at_a_time = self.saving.lock().await;
+        self.save_panels(&self.workspace()).await;
         Ok(())
     }
 

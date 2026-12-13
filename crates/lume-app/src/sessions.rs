@@ -467,6 +467,7 @@ mod tests {
         Launcher::Wsl {
             distro: "Ubuntu".to_owned(),
             user: None,
+            command: Vec::new(),
         }
     }
 

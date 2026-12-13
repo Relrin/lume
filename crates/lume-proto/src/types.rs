@@ -293,6 +293,10 @@ pub enum Launcher {
         /// The distribution's user to start as. `None` is the distribution's default.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         user: Option<String>,
+        /// A program to run there in place of the user's shell, with its words. It is
+        /// run as it is, with no shell to read it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        command: Vec<String>,
     },
     /// A shell on another machine, reached with this machine's OpenSSH client. The
     /// client reads the user's own configuration, so `host` may be a name from it.

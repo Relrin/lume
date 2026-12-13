@@ -105,6 +105,8 @@ export interface PageAnnotation {
   readonly meta?: string;
   /** A picture for the page's name, as a `data:` address. */
   readonly image?: string;
+  /** Whether the picture takes the colour of the text around it. */
+  readonly imageTint?: boolean;
 }
 
 /** One thing a setting can be set to. `null` takes the setting out of the file. */
@@ -164,6 +166,8 @@ export interface SettingsPage {
   readonly meta?: string;
   /** A picture for the page's name, as a `data:` address, for a plugin's page. */
   readonly image?: string;
+  /** Whether the picture takes the colour of the text around it. */
+  readonly imageTint?: boolean;
   readonly blurb: string;
   readonly groups: readonly SettingsGroup[];
   /** What the page shows in the column beside its rows, if it shows anything there. */
@@ -388,7 +392,9 @@ function pageOf(raw: unknown): PageAnnotation | undefined {
     groups: Array.isArray(groups) ? groups.filter((name) => typeof name === "string") : [],
     ...(meta === undefined ? {} : { meta }),
     // A picture is drawn only from a `data:` address, which can load nothing else.
-    ...(image?.startsWith("data:image/") ? { image } : {}),
+    ...(image?.startsWith("data:image/")
+      ? { image, ...(raw["image_tint"] === true ? { imageTint: true } : {}) }
+      : {}),
   };
 }
 
@@ -667,6 +673,7 @@ export function settingsPages(
         : groups,
       ...(page.meta === undefined ? {} : { meta: page.meta }),
       ...(page.image === undefined ? {} : { image: page.image }),
+      ...(page.imageTint === true ? { imageTint: true } : {}),
     };
   });
 }

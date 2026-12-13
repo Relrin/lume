@@ -30,7 +30,7 @@ use lume_services::streams::Streams;
 use lume_services::{ErrorKind, Places, ServiceError, procs};
 use serde_json::{Value, json};
 
-use super::elsewhere::{NoInput, asked_of};
+use super::elsewhere::asked_of;
 use super::{Plugins, api_error};
 
 /// How many streams a plugin may hold open at once.
@@ -557,7 +557,7 @@ impl Plugins {
                 if let Some(machine) = asked.options.machine.clone() {
                     let run = self.system.running(local);
                     let stop = Arc::clone(&run.stop);
-                    let begun = self
+                    let (stdin, begun) = self
                         .spawn_on(
                             local,
                             &machine,
@@ -569,7 +569,7 @@ impl Plugins {
                         .await?;
                     return self.started_program(
                         local,
-                        Box::new(NoInput),
+                        stdin,
                         begun.stdout,
                         begun.stderr,
                         begun.child,

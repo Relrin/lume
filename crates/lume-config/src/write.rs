@@ -13,7 +13,7 @@ use std::path::Path;
 use serde_json::Value;
 use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike};
 
-use crate::schema::WORKSPACE_ROOT_KEY;
+use crate::schema::{WORKSPACE_PROFILE_KEY, WORKSPACE_ROOT_KEY};
 
 /// A JSON value as a TOML one. TOML has no way to write nothing.
 pub(crate) fn toml_value(value: &Value) -> Result<toml_edit::Value, String> {
@@ -121,6 +121,15 @@ pub fn set_workspace_root(text: &str, root: Option<&str>) -> Result<String, Stri
     let path = [WORKSPACE_ROOT_KEY.to_owned()];
     match root {
         Some(root) => set_value(text, &path, &Value::from(root)),
+        None => unset_value(text, &path),
+    }
+}
+
+/// Sets or clears a workspace's profile in the text of its file.
+pub fn set_workspace_profile(text: &str, profile: Option<&str>) -> Result<String, String> {
+    let path = [WORKSPACE_PROFILE_KEY.to_owned()];
+    match profile {
+        Some(profile) => set_value(text, &path, &Value::from(profile)),
         None => unset_value(text, &path),
     }
 }
@@ -286,6 +295,21 @@ cursor-style = \"bar\"
         let read: toml::Table = toml::from_str(&cleared).unwrap();
         assert!(!read.contains_key("root"));
         assert_eq!(read["font"]["size"].as_integer(), Some(12));
+    }
+
+    #[test]
+    fn a_workspaces_profile_is_set_beside_its_folder_and_cleared() {
+        let file = "root = '/home/ana/site'\n\n[font]\nsize = 12\n";
+        let set = set_workspace_profile(file, Some("auto.wsl.Ubuntu")).unwrap();
+        let read: toml::Table = toml::from_str(&set).unwrap();
+        assert_eq!(read["default-profile"].as_str(), Some("auto.wsl.Ubuntu"));
+        assert_eq!(read["root"].as_str(), Some("/home/ana/site"));
+        assert!(set.find("default-profile").unwrap() < set.find("[font]").unwrap());
+
+        let cleared = set_workspace_profile(&set, None).unwrap();
+        let read: toml::Table = toml::from_str(&cleared).unwrap();
+        assert!(!read.contains_key("default-profile"));
+        assert_eq!(read["root"].as_str(), Some("/home/ana/site"));
     }
 
     #[test]

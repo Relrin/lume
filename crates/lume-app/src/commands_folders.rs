@@ -1,5 +1,5 @@
-//! The command a terminal window's page calls to list the folders on this machine, for
-//! choosing one to open as a workspace.
+//! The command a terminal window's page calls to list the folders on this machine, or
+//! in one of its distributions of WSL, for choosing one to open as a workspace.
 //!
 //! A path may begin with `~`, for the user's home folder. Only folders are listed, never
 //! files, each with whether it is hidden and, for a git repository, the branch it is
@@ -9,6 +9,7 @@
 use std::fs;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
+use lume_session::wsl;
 use serde::Serialize;
 
 use crate::error::CommandError;
@@ -148,18 +149,119 @@ fn folders(path: &str, home: Option<&Path>) -> FolderList {
     }
 }
 
-/// The folders inside the folder at `path` on this machine. `~` is the home folder.
+/// The home folder of a distribution's user, from its `/etc/passwd`: the user named,
+/// else the one WSL made when the distribution was set up (the first ordinary one),
+/// else root.
+fn distro_home(passwd: &str, user: Option<&str>) -> String {
+    let entries: Vec<(&str, u32, &str)> = passwd
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split(':').collect();
+            let uid = fields.get(2)?.parse().ok()?;
+            let home = fields.get(5).filter(|home| home.starts_with('/'))?;
+            Some((fields[0], uid, *home))
+        })
+        .collect();
+    let named = user.and_then(|user| entries.iter().find(|(name, ..)| *name == user));
+    let ordinary = || {
+        entries
+            .iter()
+            .filter(|(_, uid, _)| (1000..65534).contains(uid))
+            .min_by_key(|(_, uid, _)| *uid)
+    };
+    let root = || entries.iter().find(|(_, uid, _)| *uid == 0);
+    named
+        .or_else(ordinary)
+        .or_else(root)
+        .map_or_else(|| "/".to_owned(), |(_, _, home)| (*home).to_owned())
+}
+
+/// `~` and what follows it as a Linux path in `home`; anything else as it is.
+fn expand_linux(path: &str, home: &str) -> String {
+    match path.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+            let rest = rest.trim_start_matches('/');
+            if rest.is_empty() {
+                home.to_owned()
+            } else {
+                format!("{}/{rest}", home.trim_end_matches('/'))
+            }
+        }
+        _ => path.to_owned(),
+    }
+}
+
+/// The folders inside a Linux path of a distribution, read through the path Windows
+/// knows its files under, written as Linux paths.
+fn distro_folders(distro: &str, user: Option<&str>, path: &str) -> FolderList {
+    let passwd = wsl::linux_to_unc(distro, "/etc/passwd")
+        .and_then(|file| fs::read_to_string(file).ok())
+        .unwrap_or_default();
+    let home = distro_home(&passwd, user);
+    let linux = expand_linux(path.trim(), &home);
+    let listed = wsl::linux_to_unc(distro, &linux)
+        .map(PathBuf::from)
+        .ok_or(())
+        .and_then(|folder| {
+            let listed = list(&folder, FOLDERS_LISTED_MAX).map_err(|_| ())?;
+            Ok((listed, branch_of(&folder)))
+        });
+    let ((entries, more), branch, missing) = match listed {
+        Ok((listed, branch)) => (listed, branch, false),
+        Err(()) => ((Vec::new(), false), None, true),
+    };
+    FolderList {
+        home: Some(home),
+        separator: "/".to_owned(),
+        path: linux,
+        missing,
+        entries,
+        more,
+        branch,
+    }
+}
+
+/// The folders inside the folder at `path` on this machine, or inside a distribution
+/// of WSL where one is named, as its `user` (its default one where none is) sees it.
+/// `~` is the home folder.
 #[tauri::command]
-pub async fn folders_list(path: String) -> Result<FolderList, CommandError> {
-    tokio::task::spawn_blocking(move || folders(&path, std::env::home_dir().as_deref()))
-        .await
-        .map_err(|error| CommandError::internal(error.to_string()))
+pub async fn folders_list(
+    path: String,
+    distro: Option<String>,
+    user: Option<String>,
+) -> Result<FolderList, CommandError> {
+    tokio::task::spawn_blocking(move || match distro {
+        Some(distro) => distro_folders(&distro, user.as_deref(), &path),
+        None => folders(&path, std::env::home_dir().as_deref()),
+    })
+    .await
+    .map_err(|error| CommandError::internal(error.to_string()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testing::TempDir;
+
+    #[test]
+    fn a_distributions_home_is_its_users_or_the_one_made_at_set_up() {
+        let passwd = "root:x:0:0:root:/root:/bin/bash\n\
+                      nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n\
+                      ana:x:1000:1000:,,,:/home/ana:/bin/bash\n\
+                      kai:x:1001:1001:,,,:/home/kai:/bin/zsh\n";
+        assert_eq!(distro_home(passwd, None), "/home/ana");
+        assert_eq!(distro_home(passwd, Some("kai")), "/home/kai");
+        assert_eq!(distro_home(passwd, Some("root")), "/root");
+        assert_eq!(
+            distro_home("root:x:0:0:root:/root:/bin/sh\n", None),
+            "/root"
+        );
+        assert_eq!(distro_home("", None), "/");
+        assert_eq!(expand_linux("~", "/home/ana"), "/home/ana");
+        assert_eq!(expand_linux("~/src", "/home/ana"), "/home/ana/src");
+        assert_eq!(expand_linux("/etc", "/home/ana"), "/etc");
+        assert_eq!(expand_linux("~kai", "/home/ana"), "~kai");
+    }
 
     #[test]
     fn a_tilde_is_the_home_folder_and_only_at_the_start() {

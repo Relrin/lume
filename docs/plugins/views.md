@@ -56,8 +56,13 @@ plugin's code when the view is first shown; a view whose plugin has code is neve
 A panel is shown and hidden by the user, like any panel. The first time a window shows it, it goes
 to the side its `area` names. A plugin with `layout.write` can move it with the command
 `lume.panel.place`, `{ "panel": "acme.review.changes", "area": "left" }`: in every window that has
-it, it goes to the start of that side, which is opened; `"hidden"` folds its side away. Windows
-that show it later put it at the side last placed, for as long as the application runs.
+it, it goes to the start of that side, which is opened; `"hidden"` folds its side away. With
+`"open": false` it is moved and left shown or folded away as it was, which is what a plugin wants
+when it places its panel as it starts. Windows that show it later put it at the side last placed.
+
+Lume keeps where a plugin's panel is from one run to the next: its side, whether that side is open
+or folded away, its width and what its view keeps. A workspace whose file was written before the
+panel was there gets it as it was left.
 
 A pane view is opened:
 

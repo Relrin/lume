@@ -6,6 +6,9 @@
  * chosen as a workspace named after it. While nothing is typed the workspaces' own
  * folders come first. Browse… hands the choice to the system's folder picker. A
  * folder a workspace already has opens that workspace instead of making another.
+ *
+ * The folders are this machine's, or those of a distribution of WSL chosen above the
+ * field: a workspace opened there starts its terminals in the distribution.
  */
 
 import {
@@ -16,6 +19,7 @@ import {
   useSyncExternalStore,
   type KeyboardEvent,
 } from "react";
+import { useStore } from "zustand";
 
 import type { ConfigPlatform, FolderList } from "../core/types.ts";
 import { useShell } from "./context.ts";
@@ -26,17 +30,20 @@ import {
   crumbsOf,
   cutPath,
   folderDialog,
+  folderHosts,
   folderName,
   folderView,
   freeName,
   into,
+  linuxPathOf,
   shownPath,
   upFrom,
+  type FolderHost,
   type RecentFolder,
 } from "./open-folder.ts";
 
-/** What this machine is called in the dialog, and what it runs. */
-const HOST = THIS_PC_NAME;
+/** What this machine is called in the dialog. */
+const LOCAL = "local";
 const SYSTEMS: Readonly<Record<ConfigPlatform, string>> = {
   windows: "Windows",
   macos: "macOS",
@@ -57,9 +64,25 @@ function samePath(one: string, other: string, platform: ConfigPlatform): boolean
     : plain(one) === plain(other);
 }
 
-function Dialog({ keyboard, close }: { keyboard: boolean; close: () => void }) {
+function Dialog({
+  keyboard,
+  asked,
+  close,
+}: {
+  keyboard: boolean;
+  asked: string | undefined;
+  close: () => void;
+}) {
   const app = useShell();
-  const platform = app.config.getState().view?.platform ?? "windows";
+  const system = app.config.getState().view?.platform ?? "windows";
+  const profiles = useStore(app.profiles, (state) => state.list?.profiles);
+  const local: FolderHost = { id: LOCAL, label: THIS_PC_NAME, system: SYSTEMS[system] };
+  const hosts = folderHosts(local, profiles ?? []);
+  const [hostId, setHostId] = useState(asked ?? LOCAL);
+  const host = hosts.find((found) => found.id === hostId) ?? local;
+  const distro = host.distro;
+  // A distribution's paths are Linux paths, whatever this machine is.
+  const platform: ConfigPlatform = distro === undefined ? system : "linux";
   const [typed, setTyped] = useState("");
   const [chosen, setChosen] = useState(0);
   const [moved, setMoved] = useState(false);
@@ -67,13 +90,15 @@ function Dialog({ keyboard, close }: { keyboard: boolean; close: () => void }) {
   const [waiting, setWaiting] = useState(false);
   const [listings, setListings] = useState<ReadonlyMap<string, FolderList>>(new Map());
   const [shownDir, setShownDir] = useState("~");
-  const [workspaces, setWorkspaces] = useState<readonly { name: string; root: string | null }[]>(
-    [],
-  );
+  const [workspaces, setWorkspaces] = useState<
+    readonly { name: string; root: string | null; profile?: string }[]
+  >([]);
   const field = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
 
   const { dir } = cutPath(typed);
+  // Each host's folders are listed apart.
+  const listed = `${host.id}\n${dir}`;
 
   useEffect(() => {
     let current = true;
@@ -90,29 +115,37 @@ function Dialog({ keyboard, close }: { keyboard: boolean; close: () => void }) {
 
   // The folder being typed in is listed once; the list before it stays until it is.
   useEffect(() => {
-    if (listings.has(dir)) {
-      setShownDir(dir);
+    if (listings.has(listed)) {
+      setShownDir(listed);
       return undefined;
     }
     let current = true;
-    app.client.foldersList(dir).then(
+    app.client.foldersList(dir, host.distro, host.user).then(
       (listing) => {
         if (!current) return;
-        setListings((held) => new Map(held).set(dir, listing));
-        setShownDir(dir);
+        setListings((held) => new Map(held).set(listed, listing));
+        setShownDir(listed);
       },
       () => undefined,
     );
     return () => {
       current = false;
     };
-  }, [app, dir, listings]);
+  }, [app, dir, listed, listings, host.distro, host.user]);
 
   const listing = listings.get(shownDir) ?? null;
-  const recent: RecentFolder[] = workspaces.flatMap((workspace) =>
+  // A workspace is this host's when it starts its terminals with the host's profile, or,
+  // for this machine, with none of a distribution's.
+  const distroProfiles = new Set(hosts.flatMap((found) => found.profile ?? []));
+  const onHost = (profile: string | undefined) =>
+    host.profile === undefined
+      ? profile === undefined || !distroProfiles.has(profile)
+      : profile === host.profile;
+  const ours = workspaces.filter((workspace) => onHost(workspace.profile));
+  const recent: RecentFolder[] = ours.flatMap((workspace) =>
     workspace.root === null ? [] : [{ workspace: workspace.name, root: workspace.root }],
   );
-  const view = folderView({ typed, chosen, moved, hidden }, listing, recent, HOST);
+  const view = folderView({ typed, chosen, moved, hidden }, listing, recent, host.label);
   const separator = listing?.separator ?? (platform === "windows" ? "\\" : "/");
   const home = listing?.home ?? null;
   const show = (path: string) => shownPath(path, home, separator);
@@ -134,11 +167,17 @@ function Dialog({ keyboard, close }: { keyboard: boolean; close: () => void }) {
     field.current?.focus();
   };
   const up = () => type(upFrom(typed));
+  const choose = (next: FolderHost) => {
+    if (next.id === host.id) return;
+    setHostId(next.id);
+    type("");
+    field.current?.focus();
+  };
 
   const existing =
     view.target === null
       ? undefined
-      : workspaces.find(
+      : ours.find(
           (workspace) =>
             workspace.root !== null && samePath(workspace.root, view.target ?? "", platform),
         );
@@ -155,8 +194,16 @@ function Dialog({ keyboard, close }: { keyboard: boolean; close: () => void }) {
       folderName(target),
       workspaces.map((workspace) => workspace.name),
     );
-    app.commands.run("lume.workspace.new", { name, root: target });
+    app.commands.run("lume.workspace.new", {
+      name,
+      root: target,
+      ...(host.profile === undefined ? {} : { profile: host.profile }),
+    });
   };
+
+  /** Where the system's picker opens for a folder listed. */
+  const windowsPath = (path: string) =>
+    distro === undefined ? path : `\\\\wsl.localhost\\${distro}${path.replace(/\//g, "\\")}`;
 
   const browse = () => {
     if (waiting) return;
@@ -167,13 +214,23 @@ function Dialog({ keyboard, close }: { keyboard: boolean; close: () => void }) {
           directory: true,
           multiple: false,
           title: "Open folder as workspace",
-          ...(listing ? { defaultPath: listing.path } : {}),
+          ...(listing ? { defaultPath: windowsPath(listing.path) } : {}),
         }),
       )
       .then(
         (picked) => {
           setWaiting(false);
-          if (typeof picked === "string") type(show(picked));
+          if (typeof picked === "string") {
+            // A folder of the distribution is typed as its Linux path; one of this
+            // machine has the dialog list this machine's.
+            const linux = distro === undefined ? null : linuxPathOf(picked, distro);
+            if (distro === undefined) type(show(picked));
+            else if (linux !== null) type(show(linux));
+            else {
+              setHostId(LOCAL);
+              type(picked);
+            }
+          }
           field.current?.focus();
         },
         () => setWaiting(false),
@@ -231,8 +288,8 @@ function Dialog({ keyboard, close }: { keyboard: boolean; close: () => void }) {
     view.target === null
       ? ""
       : existing
-        ? `Opens the workspace “${existing.name}” on ${HOST}`
-        : `Workspace “${targetName}” on ${HOST}` +
+        ? `Opens the workspace “${existing.name}” on ${host.label}`
+        : `Workspace “${targetName}” on ${host.label}` +
           (view.targetBranch === null ? "" : ` · git ${view.targetBranch}`);
   const activeId = view.showChoice && view.count > 0 ? `open-folder-${view.chosen}` : undefined;
 
@@ -251,11 +308,20 @@ function Dialog({ keyboard, close }: { keyboard: boolean; close: () => void }) {
           <span className="open-folder-key">Esc</span>
         </div>
         <div className="open-folder-hosts" role="group" aria-label="Host">
-          <button type="button" className="open-folder-host" aria-pressed="true">
-            <i />
-            {HOST}
-            <small>{SYSTEMS[platform]}</small>
-          </button>
+          {hosts.map((found) => (
+            <button
+              key={found.id}
+              type="button"
+              className="open-folder-host"
+              data-kind={found.distro === undefined ? "local" : "wsl"}
+              aria-pressed={found.id === host.id}
+              onClick={() => choose(found)}
+            >
+              <i />
+              {found.label}
+              <small>{found.system}</small>
+            </button>
+          ))}
         </div>
         <div className="open-folder-field">
           <FolderIcon size={15} />
@@ -384,7 +450,7 @@ function Dialog({ keyboard, close }: { keyboard: boolean; close: () => void }) {
             <div className="open-folder-empty">
               {view.missing ? (
                 <>
-                  No folder <b>{show(listing.path)}</b> on {HOST}
+                  No folder <b>{show(listing.path)}</b> on {host.label}
                 </>
               ) : (
                 <>
@@ -451,5 +517,5 @@ export function OpenFolder() {
     folderDialog.getState().close();
     app.views.focus();
   };
-  return <Dialog keyboard={open.keyboard} close={close} />;
+  return <Dialog keyboard={open.keyboard} asked={open.host} close={close} />;
 }

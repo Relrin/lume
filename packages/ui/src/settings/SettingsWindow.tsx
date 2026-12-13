@@ -71,8 +71,30 @@ const noSubscribe = () => () => undefined;
 /** The fields a key is typed into: Escape there is the field's, not the window's. */
 const FIELDS = "input, select, textarea";
 
-/** The drawing for a page's name in the list of pages. */
-function PageIcon({ name, image }: { name: string; image?: string | undefined }) {
+/**
+ * The drawing for a page's name in the list of pages. A plugin's picture that takes the colour
+ * around it is drawn as a mask over that colour: drawn as an image, an SVG that strokes in
+ * `currentColor` is black whatever the theme.
+ */
+function PageIcon({
+  name,
+  image,
+  tint,
+}: {
+  name: string;
+  image?: string | undefined;
+  tint?: boolean | undefined;
+}) {
+  if (image !== undefined && tint === true) {
+    const mask = `url("${image}")`;
+    return (
+      <span
+        className="settings-nav-image settings-nav-mask"
+        aria-hidden="true"
+        style={{ maskImage: mask, WebkitMaskImage: mask }}
+      />
+    );
+  }
   if (image !== undefined) {
     return <img className="settings-nav-image" src={image} width={15} height={15} alt="" />;
   }
@@ -360,7 +382,11 @@ function Window({ app }: { app: SettingsApp }) {
                   tabIndex={entry.page.id === current?.id ? 0 : -1}
                   onClick={() => go(entry.page.id)}
                 >
-                  <PageIcon name={entry.page.icon} image={entry.page.image} />
+                  <PageIcon
+                    name={entry.page.icon}
+                    image={entry.page.image}
+                    tint={entry.page.imageTint}
+                  />
                   <span className="settings-nav-label">{entry.page.label}</span>
                   {entry.page.meta !== undefined && (
                     <span className="settings-nav-meta">{entry.page.meta}</span>

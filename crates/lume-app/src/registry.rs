@@ -74,13 +74,19 @@ pub enum PluginAccess {
     Open,
     /// With this permission, by its manifest name.
     Needs(&'static str),
+    /// With this permission, and the user's yes each time: the application asks them
+    /// itself, in words of its own, before it is run.
+    Asks(&'static str),
     UserOnly,
 }
 
+/// Commands a plugin may run only once the user has said yes to that one time: they
+/// cannot be undone.
+const ASKS_FIRST: [&str; 1] = ["lume.workspace.delete"];
+
 /// Commands only the user may run.
-const USER_ONLY: [&str; 12] = [
+const USER_ONLY: [&str; 11] = [
     "lume.view.inspect",
-    "lume.workspace.delete",
     "lume.window.answer",
     "lume.app.quit",
     "lume.app.quit-end-sessions",
@@ -106,6 +112,9 @@ const STARTS_SESSIONS: [&str; 7] = [
 
 /// Whether a plugin may run the application's command `id`.
 pub fn plugin_access(id: &str) -> PluginAccess {
+    if ASKS_FIRST.contains(&id) {
+        return PluginAccess::Asks("layout.write");
+    }
     if USER_ONLY.contains(&id)
         || id.starts_with("lume.session.")
         || id.starts_with("lume.host.")
@@ -389,6 +398,11 @@ mod tests {
             PluginAccess::Needs("sessions.spawn")
         );
         assert_eq!(plugin_access("lume.app.quit"), PluginAccess::UserOnly);
+        // Deleting a workspace is asked of the user each time a plugin wants it.
+        assert_eq!(
+            plugin_access("lume.workspace.delete"),
+            PluginAccess::Asks("layout.write")
+        );
         assert_eq!(plugin_access("lume.terminal.paste"), PluginAccess::UserOnly);
         // A plugin cannot answer the questions it puts to the user.
         assert_eq!(plugin_access("lume.window.answer"), PluginAccess::UserOnly);

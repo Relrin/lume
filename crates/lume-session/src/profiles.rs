@@ -103,6 +103,51 @@ fn is_tool_distro(name: &str) -> bool {
     matches!(name, "docker-desktop" | "docker-desktop-data") || name.starts_with("rancher-desktop")
 }
 
+/// The profile made for the Linux distribution called `name`, if an id can be made
+/// from its name.
+fn distro_profile(name: &str) -> Option<Profile> {
+    let id = format!("{GENERATED_PREFIX}{WSL_ID_PREFIX}{name}");
+    check_profile_id(&id).ok()?;
+    Some(generated(
+        id,
+        name.to_owned(),
+        Launcher::Wsl {
+            distro: name.to_owned(),
+            user: None,
+            command: Vec::new(),
+        },
+    ))
+}
+
+/// What the ids of the profiles made for Linux distributions begin with, after the
+/// prefix of every profile the application makes.
+const WSL_ID_PREFIX: &str = "wsl.";
+
+/// The profile a look at the machine makes for a Linux distribution, from its id
+/// alone (`auto.wsl.Ubuntu`). For when the distribution could not be listed in time:
+/// a cold start of WSL can take longer than the look waits, and a terminal that was
+/// in a distribution should not come back as some other shell for that. `None` for an
+/// id that is not one of those, or names a distribution no profile could be made for.
+#[must_use]
+pub fn distro_profile_of(id: &str) -> Option<Profile> {
+    let name = id
+        .strip_prefix(GENERATED_PREFIX)?
+        .strip_prefix(WSL_ID_PREFIX)?;
+    let starts_well = name
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphanumeric());
+    if !starts_well || is_tool_distro(name) || !name.chars().all(is_distro_char) {
+        return None;
+    }
+    distro_profile(name)
+}
+
+/// Whether `c` can be in the name of a Linux distribution, as `wsl.exe` takes them.
+fn is_distro_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')
+}
+
 fn distro_detail(distro: &Distro) -> String {
     let state = if distro.running { "running" } else { "stopped" };
     format!("WSL {} · {state}", distro.version)
@@ -141,18 +186,9 @@ fn assemble(
             // Stable, so the others stay in the order they were listed.
             found.sort_by_key(|distro| !distro.default);
             for distro in found {
-                let id = format!("{GENERATED_PREFIX}wsl.{}", distro.name);
-                if check_profile_id(&id).is_err() {
+                let Some(mut profile) = distro_profile(&distro.name) else {
                     continue;
-                }
-                let mut profile = generated(
-                    id,
-                    distro.name.clone(),
-                    Launcher::Wsl {
-                        distro: distro.name.clone(),
-                        user: None,
-                    },
-                );
+                };
                 profile.detail = Some(distro_detail(&distro));
                 profiles.push(profile);
             }
@@ -492,6 +528,36 @@ mod tests {
     }
 
     #[test]
+    fn a_distributions_profile_can_be_made_from_its_id_alone() {
+        let made = distro_profile_of("auto.wsl.Ubuntu-24.04").unwrap();
+        let detected = assemble(
+            Vec::new(),
+            Listing::Distros(vec![distro("Ubuntu-24.04", true, 2, true)]),
+            hosts(&[]),
+            None,
+        );
+        // The same profile a look makes, but for what only a look can say.
+        assert_eq!(
+            made,
+            Profile {
+                detail: None,
+                ..detected.profiles[0].clone()
+            }
+        );
+        for other in [
+            "auto.pwsh",
+            "auto.ssh.work",
+            "wsl.Ubuntu",
+            "auto.wsl.",
+            "auto.wsl.docker-desktop",
+            "auto.wsl.a b",
+            "auto.wsl.-d",
+        ] {
+            assert_eq!(distro_profile_of(other), None, "{other}");
+        }
+    }
+
+    #[test]
     fn what_is_found_gets_profiles_with_ids_that_do_not_change() {
         let mut git_bash = shell("git-bash", "Git Bash", r"C:\Git\bin\bash.exe");
         git_bash.args = vec!["--login".to_owned(), "-i".to_owned()];
@@ -554,6 +620,7 @@ mod tests {
             Launcher::Wsl {
                 distro: "Ubuntu".to_owned(),
                 user: None,
+                command: Vec::new(),
             }
         );
         assert_eq!(

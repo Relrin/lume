@@ -261,6 +261,7 @@ mod tests {
         Launcher::Wsl {
             distro: distro.to_owned(),
             user: None,
+            command: Vec::new(),
         }
     }
 

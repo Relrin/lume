@@ -463,7 +463,13 @@ fn main() -> ExitCode {
     };
     marks.panes();
     // The shells need nothing of the window, which takes the webview a while to make.
+    // Those that name a profile the application makes wait for the machine to be looked
+    // at, which begins first.
     if let Some(terminals) = &terminals {
+        terminals
+            .panes
+            .profiles
+            .look_early(tauri::async_runtime::handle().inner());
         early::start(&terminals.panes, &terminals.config.current().config.font);
     }
     if let (Some(terminals), Some(warning)) = (&terminals, host_warning) {
@@ -631,12 +637,20 @@ fn main() -> ExitCode {
                     .spawn(async move { panes.layouts_changed(before, now).await });
             });
             // What is installed on the machine is looked for off to the side, and the
-            // pages are told what was found.
+            // pages are told what was found. The distributions of WSL found are hosts
+            // that plugins see.
             let telling = Arc::clone(&serving);
+            let hosts = Arc::downgrade(&plugins);
             services
                 .panes
                 .profiles
-                .start(serving.runtime(), move |notice| telling.broadcast(&notice));
+                .start(serving.runtime(), move |notice| {
+                    telling.broadcast(&notice);
+                    if let Some(plugins) = hosts.upgrade() {
+                        plugins.tell_hosts();
+                        plugins.tell_workspaces();
+                    }
+                });
             let attending = Arc::clone(&shell);
             services.panes.run(shell);
             // A bell, or a long command that ends, in a window the user is not using.

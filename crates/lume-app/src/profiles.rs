@@ -142,19 +142,44 @@ impl ProfileService {
     /// The profile called `id`. If it is not known and the machine is still being
     /// looked at, waits for that to finish, since the profile may be one of those the
     /// application makes.
+    ///
+    /// A distribution's profile that the look did not find, because `wsl.exe` was too
+    /// slow to answer or the look is not done, is made from its id, with the user's
+    /// entry for it laid over: a terminal that was in a distribution comes back in it,
+    /// and not as the default shell.
     pub async fn resolve(&self, id: &str) -> Option<Profile> {
         if let Some(profile) = self.find(id) {
             return Some(profile);
         }
-        if !self.started.load(Ordering::Relaxed) {
+        if self.started.load(Ordering::Relaxed) {
+            let mut looked = self.looked.subscribe();
+            let waited =
+                tokio::time::timeout(PROFILE_DETECT_WAIT, looked.wait_for(|done| *done)).await;
+            if waited.is_err() {
+                tracing::warn!(profile = id, "the profiles were still being found");
+            }
+            if let Some(profile) = self.find(id) {
+                return Some(profile);
+            }
+        }
+        self.distro_from_id(id)
+    }
+
+    /// The profile of the distribution `id` names, made from the id alone, with the
+    /// user's entry for it laid over; `None` if the id names none, or the user hid it.
+    fn distro_from_id(&self, id: &str) -> Option<Profile> {
+        let made = lume_session::distro_profile_of(id)?;
+        let resolved = self.config.current();
+        let (profiles, _) = merge_profiles(&[made], &resolved.config.profiles);
+        let profile = profiles.into_iter().find(|profile| profile.id == id)?;
+        if profile.hidden {
             return None;
         }
-        let mut looked = self.looked.subscribe();
-        let waited = tokio::time::timeout(PROFILE_DETECT_WAIT, looked.wait_for(|done| *done)).await;
-        if waited.is_err() {
-            tracing::warn!(profile = id, "the profiles were still being found");
-        }
-        self.find(id)
+        tracing::info!(
+            profile = id,
+            "a distribution that was not listed is used by its name"
+        );
+        Some(profile)
     }
 
     /// The id of the profile new terminals use: the workspace's choice, else the
@@ -166,6 +191,17 @@ impl ProfileService {
             .default_profile
             .clone()
             .or_else(|| Some(resolved.config.default_profile.clone()))
+            .map(|id| id.trim().to_owned())
+            .filter(|id| !id.is_empty())
+    }
+
+    /// The id of the profile a terminal that names none runs: the user's choice, else
+    /// none. A workspace's own choice is not it: a new terminal of a workspace that has
+    /// one is given it as it is made, so that it keeps it whichever workspace is in use
+    /// when it starts again.
+    pub fn unnamed_id(&self) -> Option<String> {
+        let resolved = self.config.current();
+        Some(resolved.config.default_profile.clone())
             .map(|id| id.trim().to_owned())
             .filter(|id| !id.is_empty())
     }
@@ -236,15 +272,45 @@ impl ProfileService {
         }
     }
 
+    /// Looks at the machine for the first time, before anyone is told of what is found.
+    /// Called as early as the application can, since the panes of a workspace that is
+    /// opened again name the profiles they were started from, and are started before
+    /// the window is there: they wait for this look rather than start the default
+    /// shell.
+    pub fn look_early(self: &Arc<Self>, runtime: &Handle) {
+        let _ = self.runtime.set(runtime.clone());
+        if self.started.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.look_soon(false);
+    }
+
     /// Starts telling pages of changes through `tell`, and looks at the machine for
-    /// the first time.
+    /// the first time if [`look_early`](Self::look_early) did not.
     pub fn start(self: &Arc<Self>, runtime: &Handle, tell: impl Fn(Value) + Send + Sync + 'static) {
         if self.tell.set(Arc::new(tell)).is_err() {
             return;
         }
         let _ = self.runtime.set(runtime.clone());
-        self.started.store(true, Ordering::Relaxed);
+        if self.started.swap(true, Ordering::AcqRel) {
+            // What an early look found was kept, but nobody was told.
+            if *self.looked.borrow() {
+                self.tell_current();
+            }
+            return;
+        }
         self.look_soon(false);
+    }
+
+    /// Tells the pages the profiles as they stand.
+    fn tell_current(&self) {
+        let mut notice = self.view();
+        if let Some(object) = notice.as_object_mut() {
+            object.insert("type".to_owned(), json!("profiles_changed"));
+        }
+        if let Some(tell) = self.tell.get() {
+            tell(notice);
+        }
     }
 
     /// The configuration changed: the user's entries are laid over again, and the
@@ -486,6 +552,67 @@ mod tests {
         assert_eq!(service.default_id(), None);
         // Not started, so a profile that is not known is not waited for.
         assert_eq!(service.resolve("auto.pwsh").await, None);
+    }
+
+    #[tokio::test]
+    async fn a_distribution_that_was_not_listed_is_used_by_its_name() {
+        let dir = TempDir::new("profiles-distro");
+        std::fs::create_dir_all(dir.dirs().config).unwrap();
+        std::fs::write(
+            dir.dirs().config_file(),
+            "[[profile]]\nid = \"auto.wsl.Debian\"\nuser = \"root\"\n\n\
+             [[profile]]\nid = \"auto.wsl.Gone\"\nhidden = true\n",
+        )
+        .unwrap();
+        let config = ConfigService::load(dir.dirs(), None);
+        // A look was made, and listed no distribution at all.
+        let service = ProfileService::with_found(config, vec![pwsh()]);
+        service.started.store(true, Ordering::Relaxed);
+
+        let ubuntu = service.resolve("auto.wsl.Ubuntu").await.unwrap();
+        assert_eq!(
+            ubuntu.launcher,
+            Launcher::Wsl {
+                distro: "Ubuntu".to_owned(),
+                user: None,
+                command: Vec::new(),
+            }
+        );
+        // The user's entry for it is laid over.
+        let debian = service.resolve("auto.wsl.Debian").await.unwrap();
+        assert_eq!(
+            debian.launcher,
+            Launcher::Wsl {
+                distro: "Debian".to_owned(),
+                user: Some("root".to_owned()),
+                command: Vec::new(),
+            }
+        );
+        // One the user hid stays hidden, and other ids are not made up.
+        assert_eq!(service.resolve("auto.wsl.Gone").await, None);
+        assert_eq!(service.resolve("auto.ssh.work").await, None);
+        // Nor is the list of profiles changed by it.
+        let ids: Vec<String> = service.list().iter().map(|p| p.id.clone()).collect();
+        assert_eq!(ids, ["auto.pwsh"]);
+    }
+
+    #[tokio::test]
+    async fn a_pane_asking_before_the_look_is_done_waits_for_it() {
+        let dir = TempDir::new("profiles-wait");
+        std::fs::create_dir_all(dir.dirs().config).unwrap();
+        let config = ConfigService::load(dir.dirs(), None);
+        let service = ProfileService::new(config);
+        // As `look_early` leaves it: looking, with nothing found yet.
+        service.started.store(true, Ordering::Relaxed);
+        let finding = Arc::clone(&service);
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            lock(&finding.found).profiles = vec![pwsh()];
+            finding.looked.send_replace(true);
+            finding.merge();
+        });
+        let found = service.resolve("auto.pwsh").await.unwrap();
+        assert_eq!(found.id, "auto.pwsh");
     }
 
     #[tokio::test]

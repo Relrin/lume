@@ -423,11 +423,93 @@ impl Plugins {
         }
     }
 
-    async fn spawn_session(&self, local: &str, asked: SessionsSpawn) -> Result<Value, ApiError> {
+    /// How a terminal runs a program in the distribution of WSL a profile starts: in
+    /// place of its shell, once the plugin may run that program there (`process.run-
+    /// elsewhere`, and the user's yes to that machine).
+    async fn program_in_distro(
+        &self,
+        local: &str,
+        profile: &lume_config::Profile,
+        program: String,
+        args: Vec<String>,
+    ) -> Result<Launcher, ApiError> {
+        let Launcher::Wsl { distro, user, .. } = &profile.launcher else {
+            return Err(api_error(
+                ErrorCode::Invalid,
+                "the profile starts no distribution",
+            ));
+        };
+        let machine = crate::machines::machine_id_of(&profile.launcher)
+            .ok_or_else(|| api_error(ErrorCode::Invalid, "the profile starts no distribution"))?;
+        super::elsewhere::asked_of(program.clone(), args.clone(), None, None)
+            .check(lume_services::posix::Spelling::Posix)
+            .map_err(super::system::from_service)?;
+        self.may_run_on(local, &machine, &program, &args).await?;
+        let mut command = vec![program];
+        command.extend(args);
+        Ok(Launcher::Wsl {
+            distro: distro.clone(),
+            user: user.clone(),
+            command,
+        })
+    }
+
+    pub(super) async fn spawn_session(
+        &self,
+        local: &str,
+        asked: SessionsSpawn,
+    ) -> Result<Value, ApiError> {
         let services = self.services_or_fail()?;
         let panes = &services.panes;
         let options = asked.options;
+        let mut profile = match asked.profile.filter(|id| !id.trim().is_empty()) {
+            Some(id) => match panes.profiles.resolve(&id).await {
+                Some(found) => Some(found),
+                None => {
+                    return Err(api_error(
+                        ErrorCode::NotFound,
+                        format!("there is no profile called `{id}`"),
+                    ));
+                }
+            },
+            None => match options.machine.filter(|id| !id.trim().is_empty()) {
+                // A distribution, as plugins know it, is the profile that starts it.
+                Some(machine) => {
+                    let starts = panes
+                        .profiles
+                        .list()
+                        .iter()
+                        .find(|known| {
+                            !known.hidden
+                                && known.launcher.kind() == "wsl"
+                                && crate::machines::machine_id_of(&known.launcher).as_deref()
+                                    == Some(machine.as_str())
+                        })
+                        .cloned();
+                    Some(starts.ok_or_else(|| {
+                        api_error(
+                            ErrorCode::NotFound,
+                            format!("no profile starts the distribution `{machine}`"),
+                        )
+                    })?)
+                }
+                None => None,
+            },
+        };
         let launcher = match options.program.filter(|name| !name.trim().is_empty()) {
+            // A program in a distribution of WSL runs there, in place of its shell, as
+            // a program the plugin runs on that machine.
+            Some(name)
+                if profile
+                    .as_ref()
+                    .is_some_and(|found| found.launcher.kind() == "wsl") =>
+            {
+                let found = profile.take().expect("a profile was found");
+                Some(
+                    self.program_in_distro(local, &found, name, options.args)
+                        .await?,
+                )
+            }
             Some(name) => Some(self.terminal_program(local, &name, options.args).await?),
             None if !options.args.is_empty() || options.env.is_some() => {
                 return Err(api_error(
@@ -437,6 +519,7 @@ impl Plugins {
             }
             None => None,
         };
+        let profile = profile.map(|found| found.id);
         let beside = match options.pane {
             Some(pane) => {
                 let id: PaneId = pane
@@ -450,18 +533,6 @@ impl Plugins {
                 }
                 Some(id)
             }
-            None => None,
-        };
-        let profile = match asked.profile.filter(|id| !id.trim().is_empty()) {
-            Some(id) => match panes.profiles.resolve(&id).await {
-                Some(_) => Some(id),
-                None => {
-                    return Err(api_error(
-                        ErrorCode::NotFound,
-                        format!("there is no profile called `{id}`"),
-                    ));
-                }
-            },
             None => None,
         };
         let window = panes
@@ -556,11 +627,19 @@ impl Plugins {
                         .root_status(&key)
                         .and_then(|(status, since)| status_of(&status, since))
                 };
+                // A program run in a distribution in place of its shell is what the
+                // session runs, not the `wsl.exe` that reaches it.
+                let in_distro = self.state.reports().launched(&key).and_then(|launched| {
+                    match launched.launcher {
+                        Launcher::Wsl { command, .. } => command.into_iter().next(),
+                        _ => None,
+                    }
+                });
                 SessionEntry {
                     session: listed.info.id.to_string(),
                     workspace: pane.and_then(|pane| belongs.get(&pane).cloned()),
                     pane: pane.map(|pane| pane.to_string()),
-                    program: listed.info.program,
+                    program: in_distro.unwrap_or(listed.info.program),
                     title: listed
                         .info
                         .title
@@ -593,10 +672,17 @@ impl Plugins {
     pub(super) fn workspace_list(&self) -> Result<Vec<WorkspaceListed>, ApiError> {
         let services = self.services_or_fail()?;
         let (current, workspaces) = services.panes.workspaces().map_err(from_command)?;
+        // A workspace whose profile starts its terminals on another machine is that
+        // machine's.
+        let host = |profile: Option<&str>| {
+            let profile = services.panes.profiles.find(profile?)?;
+            crate::machines::machine_id_of(&profile.launcher)
+        };
         Ok(workspaces
             .into_iter()
             .map(|entry| WorkspaceListed {
                 current: entry.name == current,
+                host: host(entry.profile.as_deref()),
                 name: entry.name,
                 root: entry.root,
                 open: entry.open,
@@ -1231,6 +1317,76 @@ pub(super) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_distribution_a_profile_starts_is_a_host_and_its_workspaces_are_its() {
+        let dir = TempDir::new("plugin-wsl-host");
+        let (services, _key) = running(&dir).await;
+        // A profile of a distribution, with no session there.
+        let file = services.config.dirs().config_file();
+        let mut text = std::fs::read_to_string(&file).unwrap();
+        text.push_str(
+            "\n[[profile]]\nid = \"ubuntu\"\nlauncher = \"wsl\"\ndistro = \"Ubuntu\"\n\
+             \n[[profile]]\nid = \"gone\"\nlauncher = \"wsl\"\ndistro = \"Gone\"\nhidden = true\n",
+        );
+        std::fs::write(&file, text).unwrap();
+        services.config.reload().unwrap();
+        services.panes.profiles.config_changed();
+
+        let hosts = services.plugins.hosts_list();
+        let ubuntu = hosts.iter().find(|host| host.id == "wsl:Ubuntu").unwrap();
+        assert_eq!(
+            (ubuntu.kind, ubuntu.state, ubuntu.label.as_str()),
+            (
+                lume_plugin_api::types::HostKind::Wsl,
+                lume_plugin_api::types::HostState::Idle,
+                "Ubuntu"
+            )
+        );
+        // One the user hid is no host.
+        assert!(!hosts.iter().any(|host| host.id == "wsl:Gone"));
+        // Programs may be run there, once the user agrees, though no session is.
+        assert!(services.state.machines().contains_key("wsl:Ubuntu"));
+        assert!(services.state.machines_in_use().is_empty());
+
+        // A workspace whose terminals start with the profile is the distribution's.
+        let dirs = services.config.dirs().clone();
+        services
+            .config
+            .set_workspace_profile("linux", Some("ubuntu"))
+            .unwrap();
+        services
+            .config
+            .set_workspace_root("linux", Some("/home/ana"))
+            .unwrap();
+        // Written, as a workspace closed earlier would be.
+        assert!(dirs.workspace_file("linux").is_file());
+        std::fs::create_dir_all(dirs.state_workspaces_dir()).unwrap();
+        let mut closed =
+            lume_layout::Workspace::new(lume_layout::WorkspaceId::new(7).unwrap(), "linux");
+        lume_layout::apply(
+            &mut closed,
+            Intent::WindowNew {
+                content: NewContent::Terminal(lume_layout::SpawnRequest::default()),
+                bounds: None,
+            },
+            None,
+        )
+        .unwrap();
+        lume_layout::Store::new(dirs.state_workspaces_dir())
+            .save(&closed, "0", 0)
+            .unwrap();
+        let workspaces = services.plugins.workspace_list().unwrap();
+        let linux = workspaces.iter().find(|one| one.name == "linux").unwrap();
+        assert_eq!(linux.host.as_deref(), Some("wsl:Ubuntu"));
+        assert_eq!(linux.root.as_deref(), Some("/home/ana"));
+        let first = workspaces
+            .iter()
+            .find(|one| one.name == WORKSPACE_NAME)
+            .unwrap();
+        assert_eq!(first.host, None);
+        services.state.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn the_pane_with_the_keyboard_is_given_with_its_workspace_and_told_when_it_changes() {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -1338,7 +1494,7 @@ pub(super) mod tests {
         };
         assert_eq!(side(panes), Some((Area::Left, false)));
         panes
-            .place_panel(id, Some(Area::Right), Some(300))
+            .place_panel(id, Some(Area::Right), Some(300), true)
             .await
             .unwrap();
         assert_eq!(side(panes), Some((Area::Right, false)));
@@ -1354,16 +1510,37 @@ pub(super) mod tests {
                 .size
         };
         assert_eq!(width(panes, Area::Right), 300);
-        panes.place_panel(id, None, Some(300)).await.unwrap();
+        panes.place_panel(id, None, Some(300), true).await.unwrap();
         assert_eq!(side(panes), Some((Area::Right, true)));
         panes
-            .place_panel(id, Some(Area::Left), Some(300))
+            .place_panel(id, Some(Area::Left), Some(300), true)
             .await
             .unwrap();
         assert_eq!(side(panes), Some((Area::Left, false)));
+        // Without opening it, a panel folded away and moved stays folded away, and one
+        // at its side already is left as it is.
+        panes.place_panel(id, None, Some(300), true).await.unwrap();
+        panes
+            .place_panel(id, Some(Area::Right), Some(300), false)
+            .await
+            .unwrap();
+        assert_eq!(side(panes), Some((Area::Right, true)));
+        panes
+            .place_panel(id, Some(Area::Right), Some(300), false)
+            .await
+            .unwrap();
+        assert_eq!(side(panes), Some((Area::Right, true)));
+        panes
+            .place_panel(id, Some(Area::Left), Some(300), true)
+            .await
+            .unwrap();
+        assert_eq!(side(panes), Some((Area::Left, false)));
+        // Where it was placed is kept for the next run.
+        let kept = crate::panes::panels::read(&dir.dirs().state);
+        assert_eq!(kept.placed.get(id), Some(&Some(Area::Left)));
         // A panel no window has is only remembered.
         panes
-            .place_panel("acme.side.other", Some(Area::Right), None)
+            .place_panel("acme.side.other", Some(Area::Right), None, true)
             .await
             .unwrap();
         assert_eq!(

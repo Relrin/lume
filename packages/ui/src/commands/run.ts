@@ -53,8 +53,11 @@ export interface CommandServices {
   renameTab(tab: string | null): void;
   /** Opens the field that renames a pane in place: the one named, or the one in use. */
   renamePane(pane: PaneId | null): void;
-  /** Shows the dialog that opens a folder as a workspace. */
-  openFolder(): void;
+  /**
+   * Shows the dialog that opens a folder as a workspace, on a host where one is named
+   * by the id hosts are listed under, as a distribution of WSL.
+   */
+  openFolder(host?: string): void;
   /** Shows the dialog that adds a connection. */
   addConnection(kind: ConnectionKind, address: string): void;
   /** The id of the Rex server that is meant by an id, a label or an address. */
@@ -229,7 +232,7 @@ export class Commands {
       case "lume.workspace.open-folder":
         palette.getState().close();
         connect.getState().close();
-        this.#services.openFolder();
+        this.#services.openFolder(textOf(args, "host") ?? undefined);
         return;
       case "lume.connection.add":
         palette.getState().close();

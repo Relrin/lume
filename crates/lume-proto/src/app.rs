@@ -600,6 +600,9 @@ pub struct WorkspaceEntry {
     /// Whether it is the one whose file holds the layout: it is closed with the windows.
     #[serde(default)]
     pub holds: bool,
+    /// The profile its new terminals use, where it names one of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
 }
 
 /// The pane that has the keyboard in the window the user is working in.

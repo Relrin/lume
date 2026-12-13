@@ -126,6 +126,7 @@ fn a_distribution_takes_a_linux_path_on_trust_and_another_machine_takes_none() {
     let mut ubuntu = profile(Launcher::Wsl {
         distro: "Ubuntu".to_owned(),
         user: None,
+        command: Vec::new(),
     });
     assert_eq!(planned(&SpawnRequest::default(), Some(&ubuntu)).cwd, None);
     ubuntu.cwd = Some("/srv/www".to_owned());
@@ -159,6 +160,34 @@ fn a_distribution_takes_a_linux_path_on_trust_and_another_machine_takes_none() {
         ..SpawnRequest::default()
     };
     assert_eq!(planned(&asked, Some(&remote)).cwd, None);
+}
+
+#[test]
+fn a_distribution_starts_in_its_workspaces_linux_root_as_new_panes_are_set_to() {
+    let ubuntu = profile(Launcher::Wsl {
+        distro: "Ubuntu".to_owned(),
+        user: None,
+        command: Vec::new(),
+    });
+    let terminal = TerminalConfig::default();
+    let fresh = SpawnRequest::default();
+    let at = |request: &SpawnRequest, root: Option<&str>, new_panes: NewPaneCwd| {
+        plan_start(request, Some(&ubuntu), &terminal, root, new_panes).cwd
+    };
+    let root = Some("/home/ana/site");
+    assert_eq!(
+        at(&fresh, root, NewPaneCwd::Workspace).as_deref(),
+        Some("/home/ana/site")
+    );
+    // New panes set to start at home do, unless the pane had a folder of its own.
+    assert_eq!(at(&fresh, root, NewPaneCwd::Home), None);
+    let had = SpawnRequest {
+        cwd: Some("/tmp".to_owned()),
+        ..SpawnRequest::default()
+    };
+    assert_eq!(at(&had, root, NewPaneCwd::Home).as_deref(), Some("/tmp"));
+    // A root of this machine is not the distribution's.
+    assert_eq!(at(&fresh, Some("C:\\work"), NewPaneCwd::Workspace), None);
 }
 
 #[test]
@@ -765,6 +794,41 @@ async fn the_workspace_comes_back_from_its_file_without_its_sessions() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plugins_panel_comes_back_whichever_file_holds_the_windows() {
+    let dir = TempDir::new("plugin-panels-kept");
+    plain_shell(&dir, "");
+    let dirs = dir.dirs();
+    let app = running_in(dir).await;
+    let id = "acme.side.list";
+    app.panes
+        .show_plugin_panel(app.window, id, "acme.side", "list", Area::Right, Some(310))
+        .await
+        .unwrap();
+    app.panes.close();
+    app.state.shutdown().await;
+    // The windows are held by a file that never had the panel: here, a new one.
+    std::fs::remove_dir_all(dirs.state_workspaces_dir()).unwrap();
+
+    let again = running_in(TempDir::at(dirs.clone())).await;
+    let layout = again.panes.workspace();
+    let right = &layout.windows[0].dock.right;
+    assert!(right.panels.iter().any(|panel| panel.id.to_string() == id));
+    assert!(!right.collapsed);
+    assert_eq!(right.size, 310);
+
+    // Put away, it stays put away.
+    let window = layout.windows[0].id;
+    again.panes.toggle_panel(window, id).await.unwrap();
+    again.panes.close();
+    again.state.shutdown().await;
+    std::fs::remove_dir_all(dirs.state_workspaces_dir()).unwrap();
+    let third = running_in(TempDir::at(dirs)).await;
+    let layout = third.panes.workspace();
+    assert!(layout.windows[0].dock.right.collapsed);
+    third.state.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_workspace_file_that_cannot_be_read_is_set_aside_and_said_so() {
     let dir = TempDir::new("corrupt");
     plain_shell(&dir, "");
@@ -1085,6 +1149,74 @@ async fn a_group_moves_to_another_workspace_and_is_brought_back() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_workspace_begun_with_a_profile_keeps_it_for_its_terminals() {
+    let dir = TempDir::new("begin-profile");
+    let program = if cfg!(windows) { "cmd.exe" } else { "/bin/sh" };
+    plain_shell(
+        &dir,
+        &format!("\n[[profile]]\nid = \"plain\"\nlauncher = \"shell\"\nprogram = \"{program}\"\n"),
+    );
+    let dirs = dir.dirs();
+    let app = running_in(dir).await;
+    let (_carrier, _id) = page(&app).await;
+
+    // A profile that is not there, or a root that is no folder, begins nothing.
+    let none = app.panes.begin("lost", None, Some("nowhere")).await;
+    assert_eq!(none.unwrap_err().code, "not_found");
+    let missing = app
+        .panes
+        .begin("lost", Some("/lume-no-such-directory-k7q"), Some("plain"))
+        .await;
+    assert_eq!(missing.unwrap_err().code, "not_found");
+    assert!(!dirs.workspace_file("lost").exists());
+
+    app.panes.begin("site", None, Some("plain")).await.unwrap();
+    let written = std::fs::read_to_string(dirs.workspace_file("site")).unwrap();
+    assert!(written.contains("default-profile = \"plain\""), "{written}");
+    let theirs = |app: &Running| -> Vec<Option<String>> {
+        let layout = app.panes.workspace();
+        layout
+            .windows
+            .iter()
+            .flat_map(|window| &window.centre.tabs)
+            .filter(|tab| tab.workspace.as_deref() == Some("site"))
+            .flat_map(|tab| tab.root.pane_ids())
+            .filter_map(|pane| match &layout.pane(pane)?.content {
+                PaneContent::Terminal(terminal) => Some(terminal.profile.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    // Its first terminal, and one opened later, name its profile, so that they start
+    // with it whichever workspace is in use when they start again.
+    assert_eq!(theirs(&app), [Some("plain".to_owned())]);
+    let window = app.panes.focused_window().unwrap();
+    app.panes
+        .apply(Intent::TabNew {
+            window,
+            content: NewContent::Terminal(SpawnRequest::default()),
+            index: None,
+            activate: true,
+            group: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        theirs(&app),
+        [Some("plain".to_owned()), Some("plain".to_owned())]
+    );
+    let (_, listed) = app.panes.workspaces().unwrap();
+    let site = listed.iter().find(|entry| entry.name == "site").unwrap();
+    assert_eq!(site.profile.as_deref(), Some("plain"));
+    let other = listed.iter().find(|entry| entry.name != "site").unwrap();
+    assert_eq!(other.profile, None);
+    // New terminals here run its profile; one that names none, as the other workspace's
+    // does, runs the user's choice still, though this workspace is the one in use.
+    assert_eq!(app.panes.profiles.default_id().as_deref(), Some("plain"));
+    assert_eq!(app.panes.profiles.unnamed_id(), None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_workspace_is_renamed_given_a_folder_and_deleted_with_both_its_files() {
     let dir = TempDir::new("rename");
     plain_shell(&dir, "");
@@ -1153,14 +1285,10 @@ async fn a_workspace_is_renamed_given_a_folder_and_deleted_with_both_its_files()
     assert_eq!(app.panes.workspace().name, "site");
     assert!(dirs.state_workspace_file("games").is_file());
     assert!(!dirs.state_workspace_file("play").exists());
-    // An open workspace is not deleted.
-    assert_eq!(
-        app.panes.delete("games").await.unwrap_err().code,
-        "bad_request"
-    );
-
-    app.panes.close_workspace(None).await.unwrap();
+    // One open beside the workspace that holds the windows is closed, then deleted.
     app.panes.delete("games").await.unwrap();
+    assert_eq!(app.panes.open_as("games"), None);
+    assert_eq!(app.panes.current_workspace(), "site");
     assert!(!dirs.state_workspace_file("games").exists());
     assert_eq!(
         app.panes.delete("games").await.unwrap_err().code,
@@ -1492,6 +1620,7 @@ fn two_sessions_are_in_one_place_on_this_machine_or_in_one_distribution() {
     let wsl = |distro: &str, user: Option<&str>| Launcher::Wsl {
         distro: distro.to_owned(),
         user: user.map(str::to_owned),
+        command: Vec::new(),
     };
     let ssh = Launcher::Ssh {
         host: "box".to_owned(),

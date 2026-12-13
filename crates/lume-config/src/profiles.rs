@@ -340,6 +340,7 @@ impl ProfileEntry {
                 Ok(Launcher::Wsl {
                     distro,
                     user: self.user,
+                    command: Vec::new(),
                 })
             }
             LauncherKind::Ssh => {
@@ -411,7 +412,7 @@ impl Profile {
             ..ProfileEntry::default()
         };
         match &self.launcher {
-            Launcher::Wsl { distro, user } => {
+            Launcher::Wsl { distro, user, .. } => {
                 entry.distro = Some(distro.clone());
                 entry.user.clone_from(user);
             }
@@ -606,6 +607,7 @@ mod tests {
                 Launcher::Wsl {
                     distro: "Ubuntu".to_owned(),
                     user: None,
+                    command: Vec::new(),
                 },
             ),
         ];
@@ -628,6 +630,7 @@ mod tests {
             Launcher::Wsl {
                 distro: "Ubuntu".to_owned(),
                 user: Some("root".to_owned()),
+                command: Vec::new(),
             }
         );
     }
@@ -639,6 +642,7 @@ mod tests {
             Launcher::Wsl {
                 distro: "Ubuntu".to_owned(),
                 user: None,
+                command: Vec::new(),
             },
         )];
         let written = [

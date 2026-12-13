@@ -1,8 +1,9 @@
 //! The machines sessions can be on, as plugins see them, and the workspaces there are:
 //! what `hosts.list` and `workspace.list` give, and the events that say they changed.
 //!
-//! This machine comes first, then the Rex servers the user added, then the machines
-//! sessions reached over SSH or into WSL. A plugin with `hosts.show` may put a server's
+//! This machine comes first, then the Rex servers the user added, then the distributions
+//! of WSL the profiles start, a session there or not, and the machines sessions reached
+//! over SSH. A plugin with `hosts.show` may put a server's
 //! session on show, as choosing it in the title bar does, and connect again to one that
 //! is not connected, while a window of Lume has the keyboard.
 
@@ -47,11 +48,19 @@ impl Plugins {
         if let Some(listed) = servers["hosts"].as_array() {
             hosts.extend(listed.iter().filter_map(server_entry));
         }
+        // A distribution is listed while no session is there too, as one nothing is
+        // connected to.
+        let used = self.state.machines_in_use();
         let mut elsewhere: Vec<HostEntry> = self
             .state
             .machines()
             .into_values()
             .filter_map(|machine| {
+                let state = if used.contains_key(&machine.id) {
+                    HostState::Connected
+                } else {
+                    HostState::Idle
+                };
                 let kind = match machine.kind {
                     MachineKind::Ssh => HostKind::Ssh,
                     MachineKind::Wsl => HostKind::Wsl,
@@ -62,7 +71,7 @@ impl Plugins {
                     id: machine.id,
                     label: machine.label,
                     kind,
-                    state: HostState::Connected,
+                    state,
                     latency_ms: None,
                     reason: None,
                     sessions: None,
