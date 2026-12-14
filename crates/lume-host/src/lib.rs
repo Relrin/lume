@@ -24,6 +24,7 @@ mod session;
 pub mod ssh;
 mod ssh_exit;
 pub mod tuning;
+pub mod wsl;
 
 use std::collections::HashMap;
 use std::io;

@@ -3,6 +3,8 @@
 //! The distributions are whatever `wsl.exe -l -v` lists. Nothing else about WSL is
 //! asked or changed here.
 
+pub use lume_host::wsl::login_exec;
+
 /// One installed distribution.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Distro {

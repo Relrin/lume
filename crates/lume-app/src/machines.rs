@@ -200,9 +200,10 @@ impl Machine {
 
     /// How a program is started in the distribution of WSL this is, with its input
     /// open: `wsl.exe` on this machine, with the program and its words after `--exec`
-    /// so that no shell reads them, and the variables asked for passed in through
-    /// `WSLENV`. `None` for a machine that is not a distribution, or where WSL is not
-    /// installed.
+    /// handed to the user's login shell, which finds the program as their terminal
+    /// there would and reads none of its words, and the variables asked for passed in
+    /// through `WSLENV`. `None` for a machine that is not a distribution, or where WSL
+    /// is not installed.
     pub fn wsl_start(&self, asked: &Asked) -> Option<WslStart> {
         let Reach::Launched(Launcher::Wsl { distro, user, .. }) = &self.reach else {
             return None;
@@ -214,8 +215,9 @@ impl Machine {
         }
         let folder = asked.folder.clone().unwrap_or_else(|| "~".to_owned());
         args.extend(["--cd".to_owned(), folder, "--exec".to_owned()]);
-        args.push(asked.program.clone());
-        args.extend(asked.args.iter().cloned());
+        let mut command = vec![asked.program.clone()];
+        command.extend(asked.args.iter().cloned());
+        args.extend(wsl::login_exec(&command));
         let mut env = vec![("WSL_UTF8".to_owned(), "1".to_owned())];
         env.extend(asked.env.iter().cloned());
         if !asked.env.is_empty() {
@@ -244,8 +246,10 @@ impl Machine {
                 }
                 // A folder that is not there has `wsl.exe` run things in the root with
                 // nothing said of it: it is given one that is, and the shell goes to the
-                // folder that is meant.
+                // folder that is meant. That shell is started from the user's login
+                // shell, so that it finds programs where their terminal there does.
                 args.extend(["--cd", "/", "--exec"].map(str::to_owned));
+                args.extend(wsl::login_exec::<&str>(&[]));
                 Ok(Door {
                     program,
                     args,

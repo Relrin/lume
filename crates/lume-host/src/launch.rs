@@ -270,11 +270,11 @@ fn launch_on(
                 .filter(|dir| !dir.is_empty())
                 .unwrap_or_else(|| WSL_HOME.to_owned());
             command = command.arg("--cd").arg(dir);
-            // A program in place of the shell is run as it is, with no shell to read
-            // its words.
+            // A program in place of the shell is found as the user's own terminal there
+            // finds it, through their login shell, with no shell to read its words.
             if !program_there.is_empty() {
                 command = command.arg("--exec");
-                for word in &program_there {
+                for word in crate::wsl::login_exec(&program_there) {
                     command = command.arg(word);
                 }
             }
@@ -672,7 +672,7 @@ mod tests {
     }
 
     #[test]
-    fn a_distribution_runs_a_program_in_place_of_its_shell_with_no_shell_to_read_it() {
+    fn a_distribution_runs_a_program_in_place_of_its_shell_through_its_login_shell() {
         let root = folder("Windows");
         let program = file(&root, &["System32", "wsl.exe"]);
         let scripts = PathBuf::from(folder("scripts"));
@@ -687,19 +687,11 @@ mod tests {
             launch_on(asked, Some(&scripts), machine)
         })
         .unwrap();
-        assert_eq!(
-            words(&launch.command),
-            [
-                "-d",
-                "Ubuntu",
-                "--cd",
-                "/home/ana/site",
-                "--exec",
-                "claude",
-                "--resume",
-                "a b"
-            ]
-        );
+        let mut wanted = ["-d", "Ubuntu", "--cd", "/home/ana/site", "--exec"]
+            .map(str::to_owned)
+            .to_vec();
+        wanted.extend(crate::wsl::login_exec(&["claude", "--resume", "a b"]));
+        assert_eq!(words(&launch.command), wanted);
         // There is no shell to report what it does.
         assert_eq!(set_to(&launch.command, "LUME_SHELL_INTEGRATION_DIR"), None);
         assert_eq!(set_to(&launch.command, "ZDOTDIR"), None);
