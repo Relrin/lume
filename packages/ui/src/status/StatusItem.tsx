@@ -522,6 +522,14 @@ export function StatusItemView({ item }: { item: StatusItem }) {
           aria-label={item.kind === "icon" ? item.label : undefined}
           onFocus={showCard}
           onBlur={hideCard}
+          // A press in a pane's header leaves the keyboard with the pane, as its other
+          // controls do: what the button opens in a plugin's view can then be typed in.
+          // One with a menu takes the keyboard, for its menu.
+          onPointerDown={
+            item.slot === "pane.header" && item.menu === undefined
+              ? (event) => event.preventDefault()
+              : undefined
+          }
           onClick={(event) => {
             hideCard();
             if (item.menu !== undefined) {
