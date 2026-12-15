@@ -135,9 +135,10 @@ function itemOf(
         ...(shownText === undefined ? {} : { text: shownText }),
       };
     case "badge":
-      return shownText === undefined || shownText === ""
-        ? undefined
-        : { ...base, kind: "badge", text: shownText };
+      // A badge with a picture is a button that counts: with nothing to count it is the
+      // picture alone. One without a picture is nothing at all without a count.
+      if ((shownText === undefined || shownText === "") && picture === undefined) return undefined;
+      return { ...base, kind: "badge", text: shownText ?? "" };
     case "segmented": {
       const choices = (def.choices ?? []).map((choice) => ({
         value: choice.value,

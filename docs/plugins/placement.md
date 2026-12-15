@@ -252,7 +252,8 @@ Until the plugin's code says more, an item shows what its manifest gives it: its
 An `icon` item in the top bar that has a picture and a `command` or a `menu` is drawn as one of
 the bar's own tools: the picture alone on a square button of their size, as close to them as they
 are to each other. A `badge` with a picture is drawn the same way, with its count over a corner
-of the picture. Give the item a `label` or a `tooltip`: it is what the button is called.
+of the picture; with no count, or before the code has set one, it is the picture alone. A `badge`
+without a picture is not shown while it has no count. Give the item a `label` or a `tooltip`: it is what the button is called.
 
 ```toml
 [[contributes.status]]

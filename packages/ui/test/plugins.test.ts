@@ -193,6 +193,38 @@ describe("the plugins' status items", () => {
     expect(badge?.args).toEqual({ pane: "p1" });
   });
 
+  it("keep a badge with a picture when it has nothing to count", () => {
+    const store = createPluginsStore();
+    store.getState().set({
+      ...shown,
+      status: [
+        {
+          id: "acme.git",
+          plugin: "acme",
+          slot: "topbar.right",
+          kind: "badge",
+          order: 0,
+          icon: { image: "acme:chip" },
+          command: "acme.go",
+        },
+        {
+          id: "acme.plain",
+          plugin: "acme",
+          slot: "topbar.right",
+          kind: "badge",
+          order: 1,
+          command: "acme.go",
+        },
+      ],
+      values: [{ plugin: "acme", item: "acme.git", pane: null, value: { text: "" } }],
+    });
+    const items = pluginStatusItems(store.getState());
+    expect(items.map((item) => item.id)).toEqual(["acme.git"]);
+    const git = items[0];
+    expect(git?.kind === "badge" && git.text).toBe("");
+    expect(git?.picture).toEqual({ image: "acme:chip" });
+  });
+
   it("show a segmented item with the part its code says is chosen", () => {
     const store = createPluginsStore();
     store.getState().set({
