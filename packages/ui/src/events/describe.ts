@@ -312,6 +312,10 @@ export function describePane(
   let program: string | undefined;
   let name: string;
   let where: { short: string; full: string };
+  // A pane started straight into a program the user works in, such as an agent, is
+  // that program's: the commands it runs in shells of its own, which may report
+  // themselves, are its business, not the pane's.
+  let ownWorkedIn = false;
   if (launcher?.type === "wsl" || launcher?.type === "ssh") {
     const place = launcher.type === "wsl" ? launcher.distro : launcher.host;
     program = running ? commandProgram(command.command) : undefined;
@@ -320,6 +324,7 @@ export function describePane(
   } else {
     const foreground = report.foreground ? programName(report.foreground.name) : undefined;
     const shell = launcherProgram(launcher);
+    ownWorkedIn = shell !== undefined && isWorkedIn(shell);
     // A program a shell runs is not always found below it: under Git for Windows it
     // loses its parent as it starts. While the shell says it runs a command line and
     // nothing but a shell is seen, the command line says what runs.
@@ -334,7 +339,7 @@ export function describePane(
       foreground !== undefined &&
       isScriptRuntime(foreground) &&
       isWorkedIn(typed);
-    const commanded = onlyShellSeen || scripted ? typed : undefined;
+    const commanded = !ownWorkedIn && (onlyShellSeen || scripted) ? typed : undefined;
     program = commanded ?? foreground ?? shell;
     name = program ?? profile?.name ?? UNTITLED_PANE;
     where = server === null ? localWhere(report, facts, context) : servedWhere(report, server);
@@ -357,7 +362,7 @@ export function describePane(
     // A program the user works in is not something that is running to its end: an
     // agent or an editor left open says nothing is under way. What such a program is
     // doing, it says itself, and that is shown as its status.
-    running: running && !(program !== undefined && isWorkedIn(program)),
+    running: running && !ownWorkedIn && !(program !== undefined && isWorkedIn(program)),
     failed: ended ? null : failed,
     status: ended ? null : statusMark(report.statuses),
     ended,

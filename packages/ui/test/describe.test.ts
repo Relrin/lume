@@ -272,6 +272,39 @@ describe("what a pane is called and where it is", () => {
     ).toBe("bash");
   });
 
+  it("keeps a pane started straight into an agent that agent's, whatever runs in it", () => {
+    const agent = {
+      type: "shell",
+      program: "C:\\Users\\me\\.local\\bin\\claude.exe",
+      args: ["--resume", "abc"],
+      login: false,
+    } as const;
+    // A shell the agent runs for a tool or its status line says that a command began.
+    for (const foreground of ["claude", "bash"]) {
+      const described = describePane(
+        report({
+          launcher: agent,
+          foreground: { pid: 5, name: foreground },
+          command: { state: "running", command: "git status --short" },
+        }),
+        NO_FACTS,
+        WINDOWS,
+      );
+      expect(described.running).toBe(false);
+    }
+    expect(
+      describePane(
+        report({
+          launcher: agent,
+          foreground: { pid: 5, name: "claude" },
+          command: { state: "running", command: "git status --short" },
+        }),
+        NO_FACTS,
+        WINDOWS,
+      ),
+    ).toMatchObject({ name: "claude", running: false });
+  });
+
   it("falls back to where the pane started, and to a plain word", () => {
     const started = describePane(
       report(),
