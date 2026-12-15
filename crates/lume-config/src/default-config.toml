@@ -32,6 +32,9 @@
 # How round the corners of a window's own frame are, where the system lets Lume choose
 # (Windows 11): "round", "small" or "square".
 # corners = "round"
+# The order of the plugins' items in the top bar, by their ids, leftmost first. Dragging
+# an item in the top bar writes it; items it leaves out follow, in their plugins' order.
+# top-bar-order = []
 
 [workspace]
 # What happens to a workspace's programs when another workspace is opened: "close"

@@ -189,6 +189,10 @@ pub struct WindowConfig {
         .options(&[("round", "Round"), ("small", "Small"), ("square", "Square")])
         .only_on("windows")))]
     pub corners: WindowCorners,
+    /// The order the user put the plugins' items in the top bar in, by their ids,
+    /// leftmost first. Items it does not name follow those it does, in the order
+    /// their plugins give them.
+    pub top_bar_order: Vec<String>,
 }
 
 /// How round the corners of a window's own frame are.
@@ -213,6 +217,7 @@ impl Default for WindowConfig {
             restore_bounds: true,
             bell_attention: true,
             corners: WindowCorners::Round,
+            top_bar_order: Vec::new(),
         }
     }
 }

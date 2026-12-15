@@ -17,6 +17,7 @@
 import type { ConfigView, StatusDef } from "../core/types.ts";
 import type { ConfigStore } from "../config/store.ts";
 import type { StatusStore } from "../status/registry.ts";
+import { ranks, savedOrder } from "../status/reorder.ts";
 import type { StatusCardRow, StatusItem, StatusSlot, StatusTone } from "../status/types.ts";
 import {
   holds,
@@ -81,6 +82,7 @@ function itemOf(
   pane: string | undefined,
   state: PluginsState,
   view: ConfigView | null,
+  ranked: ReadonlyMap<string, number>,
 ): StatusItem | undefined {
   const value = values ?? {};
   if (value["hidden"] === true) return undefined;
@@ -94,7 +96,8 @@ function itemOf(
   const base = {
     id,
     slot,
-    order: def.order,
+    // In the top bar the user may have put the items in an order of their own.
+    order: (slot.startsWith("topbar.") ? ranked.get(id) : undefined) ?? def.order,
     plugin: def.plugin,
     ...(tone(value["tone"]) ? { tone: tone(value["tone"]) } : {}),
     ...((text(value["tooltip"]) ?? def.tooltip)
@@ -199,18 +202,19 @@ export function pluginStatusItems(
   const shown = state.shown;
   if (!shown) return [];
   const items: StatusItem[] = [];
+  const ranked = ranks(savedOrder(view));
   for (const def of shown.status) {
     if (!holds(def.when, state.contexts) || !switchedOn(def, view)) continue;
     if (def.slot === "pane.header") {
       const prefix = `${def.id}@`;
       for (const [key, values] of state.values) {
         if (!key.startsWith(prefix)) continue;
-        const item = itemOf(def, key, values, key.slice(prefix.length), state, view);
+        const item = itemOf(def, key, values, key.slice(prefix.length), state, view, ranked);
         if (item) items.push(item);
       }
       continue;
     }
-    const item = itemOf(def, def.id, state.values.get(def.id), undefined, state, view);
+    const item = itemOf(def, def.id, state.values.get(def.id), undefined, state, view, ranked);
     if (item) items.push(item);
   }
   return items;

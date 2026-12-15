@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { STATUS_FIXTURES } from "../src/status/fixtures.ts";
 import { createStatusStore } from "../src/status/registry.ts";
+import { moved, ranks, withPlace } from "../src/status/reorder.ts";
 import { sparklinePoints, StatusItemView, StatusList } from "../src/status/StatusItem.tsx";
 import { STATUS_KINDS, type StatusItem, type TextItem } from "../src/status/types.ts";
 
@@ -222,5 +223,23 @@ describe("the registry of status items", () => {
     });
     expect(list("pane.header", "p2")).toContain("a.exit");
     expect(list("pane.header", "p1")).toBe("");
+  });
+});
+
+describe("the top bar's order of the user's own", () => {
+  it("moves one item to another place", () => {
+    expect(moved(["a", "b", "c"], 0, 2)).toEqual(["b", "c", "a"]);
+    expect(moved(["a", "b", "c"], 2, 0)).toEqual(["c", "a", "b"]);
+    expect(moved(["a", "b", "c"], 1, 1)).toEqual(["a", "b", "c"]);
+  });
+
+  it("keeps what it named of other places", () => {
+    expect(withPlace(["x", "b", "y", "a"], ["a", "b", "c"])).toEqual(["a", "b", "c", "x", "y"]);
+  });
+
+  it("ranks the named items before any order a plugin gives, the first named first", () => {
+    const ranked = ranks(["b", "a", "b"]);
+    expect((ranked.get("b") ?? 0) < (ranked.get("a") ?? 0)).toBe(true);
+    expect((ranked.get("a") ?? 0) < -1000).toBe(true);
   });
 });

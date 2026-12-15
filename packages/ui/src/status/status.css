@@ -427,9 +427,32 @@
     font-size: 11px;
   }
 
+  /*
+   * A plugin's item in the top bar being dragged to another place: it is lifted over
+   * the others, which slide aside to make room.
+   */
+  .status-slot[data-reordering] {
+    cursor: grabbing;
+  }
+
+  .status-slot[data-reordering] > .status-item {
+    transition: transform 180ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .status-slot[data-reordering] > .status-item[data-dragging] {
+    position: relative;
+    z-index: 1;
+    transition: none;
+    @apply text-ink;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .status-card {
       animation: none;
+    }
+
+    .status-slot[data-reordering] > .status-item {
+      transition: none;
     }
   }
 }

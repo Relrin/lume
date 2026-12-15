@@ -47,6 +47,15 @@ import { menuRows } from "../shell/menus.ts";
 import { anchorOf, type Anchor } from "../shell/tab-ui.ts";
 import type { StatusStore } from "./registry.ts";
 import {
+  moved,
+  pressItem,
+  ranks,
+  savedOrder,
+  settle,
+  TOP_BAR_ORDER,
+  withPlace,
+} from "./reorder.ts";
+import {
   opensAbove,
   type MeterItem,
   type SparklineItem,
@@ -392,6 +401,8 @@ export function StatusItemView({ item }: { item: StatusItem }) {
     if (rows.length === 0 || menu !== null) return;
     clearTimeout(timer.current);
     timer.current = setTimeout(() => {
+      // Not while it is being dragged to another place.
+      if (element.current?.closest("[data-reordering]")) return;
       const at = element.current?.getBoundingClientRect();
       if (at) setCard(at);
     }, CARD_DELAY_MS);
@@ -528,7 +539,10 @@ export function StatusItemView({ item }: { item: StatusItem }) {
           onPointerDown={
             item.slot === "pane.header" && item.menu === undefined
               ? (event) => event.preventDefault()
-              : undefined
+              : // A press in the top bar may be the start of a drag: the card makes way.
+                item.slot.startsWith("topbar.")
+                ? hideCard
+                : undefined
           }
           onClick={(event) => {
             hideCard();
@@ -581,6 +595,9 @@ export function StatusItemView({ item }: { item: StatusItem }) {
 /**
  * Some status items of one slot, in the order given. With `pane`, only the items that
  * name that pane: a pane's header shows its own.
+ *
+ * In the top bar the plugins' items can be put in another order: dragged along the bar,
+ * or moved one place at a time from the menu a secondary press on one opens.
  */
 export function StatusList({
   items,
@@ -591,14 +608,161 @@ export function StatusList({
   slot: StatusSlot;
   pane?: PaneId;
 }) {
+  const app = useContext(ShellContext);
+  const place = useRef<HTMLSpanElement>(null);
+  // Where the items were drawn when one was let go, until they are in their new places.
+  const settling = useRef<ReadonlyMap<string, number> | null>(null);
+  const [arrange, setArrange] = useState<{ id: string; at: Anchor } | null>(null);
   const shown = pane === undefined ? items : items.filter((item) => item.pane === pane);
+  const reorderable = app !== null && slot.startsWith("topbar.");
+
+  useLayoutEffect(() => {
+    const lefts = settling.current;
+    if (lefts === null || place.current === null) return;
+    settling.current = null;
+    settle(place.current, lefts);
+  }, [shown]);
+
   if (shown.length === 0) return null;
+
+  const ids = shown.map((item) => item.id);
+  const putInOrder = (order: readonly string[]) => {
+    if (app === null) return;
+    // Shown in the new order at once; the settings follow.
+    const ranked = ranks(order);
+    const registry = app.status.getState();
+    for (const id of order) registry.update(id, { order: ranked.get(id) });
+    app.client
+      .configSet(TOP_BAR_ORDER, withPlace(savedOrder(app.config.getState().view), order))
+      .catch((error: unknown) =>
+        app.notices.push("error", error instanceof Error ? error.message : String(error)),
+      );
+  };
+
   return (
-    <span className="status-slot" data-slot={slot}>
+    <span
+      ref={place}
+      className="status-slot"
+      data-slot={slot}
+      onPointerDown={
+        reorderable
+          ? (event) => {
+              if (place.current === null) return;
+              pressItem(place.current, event.nativeEvent, {
+                put: (order, lefts) => {
+                  settling.current = lefts;
+                  putInOrder(order);
+                },
+              });
+            }
+          : undefined
+      }
+      onContextMenu={
+        reorderable
+          ? (event) => {
+              const element = (event.target as Element).closest<HTMLElement>(
+                "[data-status][data-plugin]",
+              );
+              const id = element?.dataset["status"];
+              if (element == null || id === undefined || ids.length < 2) return;
+              event.preventDefault();
+              setArrange({ id, at: anchorOf(element) });
+            }
+          : undefined
+      }
+    >
       {shown.map((item) => (
         <StatusItemView key={item.id} item={item} />
       ))}
+      {app !== null && arrange !== null && (
+        <ArrangeMenu
+          app={app}
+          ids={ids}
+          id={arrange.id}
+          anchor={arrange.at}
+          layer={layerOf(place.current)}
+          put={(order) => {
+            if (place.current !== null) {
+              settling.current = new Map(
+                itemsLeft(place.current).map(([id, left]) => [id, left] as const),
+              );
+            }
+            putInOrder(order);
+          }}
+          close={() => {
+            setArrange(null);
+            app.views.focus();
+          }}
+        />
+      )}
     </span>
+  );
+}
+
+/** Where each item of a place is drawn now, by its id. */
+function itemsLeft(place: HTMLElement): [string, number][] {
+  return [...place.querySelectorAll<HTMLElement>(":scope > [data-status]")].map((item) => [
+    item.dataset["status"] ?? "",
+    item.getBoundingClientRect().left,
+  ]);
+}
+
+/** The menu that moves one of the top bar's items among the others of its place. */
+function ArrangeMenu({
+  app,
+  ids,
+  id,
+  anchor,
+  layer,
+  put,
+  close,
+}: {
+  app: ShellApp;
+  ids: readonly string[];
+  id: string;
+  anchor: Anchor;
+  layer: Element;
+  put: (order: readonly string[]) => void;
+  close: () => void;
+}) {
+  const at = ids.indexOf(id);
+  const saved = useStore(app.config, (state) => savedOrder(state.view).length > 0);
+  if (at < 0) return null;
+  const items = [
+    {
+      key: "left",
+      label: "Move left",
+      disabled: at === 0,
+      choose: () => put(moved(ids, at, at - 1)),
+    },
+    {
+      key: "right",
+      label: "Move right",
+      disabled: at === ids.length - 1,
+      choose: () => put(moved(ids, at, at + 1)),
+    },
+    {
+      key: "reset",
+      label: "Reset order",
+      separated: true,
+      disabled: !saved,
+      choose: () => {
+        app.client
+          .configUnset(TOP_BAR_ORDER)
+          .catch((error: unknown) =>
+            app.notices.push("error", error instanceof Error ? error.message : String(error)),
+          );
+      },
+    },
+  ];
+  // Presses in the menu are the menu's, not the top bar's, which would move the window.
+  return createPortal(
+    <div onMouseDown={(event) => event.stopPropagation()}>
+      <AnchoredMenu anchor={anchor} width={STATUS_MENU_WIDTH} above={false} className="status-menu">
+        <Menu label="Arrange" items={items} close={close} />
+      </AnchoredMenu>
+    </div>,
+    layer,
   );
 }
 

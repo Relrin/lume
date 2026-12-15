@@ -14,7 +14,8 @@
     "confirm-close": "never",
     "restore-bounds": true,
     "bell-attention": true,
-    "corners": "round"
+    "corners": "round",
+    "top-bar-order": []
   },
   "workspace": {
     "on-switch": "close"
@@ -1901,6 +1902,12 @@ export interface WindowConfig {
    * macOS, and the window system does on Linux.
    */
   readonly "title-bar"?: TitleBar;
+  /**
+   * The order the user put the plugins' items in the top bar in, by their ids,
+   * leftmost first. Items it does not name follow those it does, in the order
+   * their plugins give them.
+   */
+  readonly "top-bar-order": readonly string[];
 }
 
 /**

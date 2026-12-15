@@ -289,6 +289,48 @@ describe("the plugins' status items", () => {
     expect(items[0]?.problem).toBe("it went over its time");
   });
 
+  it("in the top bar follow the order the user put them in", () => {
+    const store = createPluginsStore();
+    const item = (id: string, order: number, slot = "topbar.right") => ({
+      id,
+      plugin: "acme",
+      slot,
+      kind: "text" as const,
+      order,
+      label: id,
+    });
+    store.getState().set({
+      ...shown,
+      status: [
+        item("acme.a", 0),
+        item("acme.b", 1),
+        item("acme.c", 2),
+        item("acme.d", 3),
+        item("acme.e", 0, "statusbar.right"),
+      ],
+    });
+    const registry = createStatusStore();
+    const ordered = (order: unknown) => {
+      for (const shownItem of pluginStatusItems(store.getState(), {
+        config: { window: { "top-bar-order": order } },
+      } as unknown as ConfigView)) {
+        registry.getState().register(shownItem);
+      }
+      return registry.getState().bySlot["topbar.right"].map((shownItem) => shownItem.id);
+    };
+    expect(ordered([])).toEqual(["acme.a", "acme.b", "acme.c", "acme.d"]);
+    // The items it names come first, in its order; the rest follow in the plugin's.
+    expect(ordered(["acme.c", "acme.a"])).toEqual(["acme.c", "acme.a", "acme.b", "acme.d"]);
+    // Ids of items that are not there, and items of other places, change nothing.
+    expect(ordered(["acme.gone", "acme.e", "acme.d"])).toEqual([
+      "acme.d",
+      "acme.a",
+      "acme.b",
+      "acme.c",
+    ]);
+    expect(ordered("acme.d")).toEqual(["acme.a", "acme.b", "acme.c", "acme.d"]);
+  });
+
   it("go where the plugin's setting that chooses their place puts them", () => {
     const store = createPluginsStore();
     store.getState().set({

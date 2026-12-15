@@ -2861,7 +2861,8 @@
         "close-with-last-tab": true,
         "confirm-close": "never",
         "corners": "round",
-        "restore-bounds": true
+        "restore-bounds": true,
+        "top-bar-order": []
       },
       "description": "The application's windows.",
       "properties": {
@@ -3021,6 +3022,14 @@
             "order": 10,
             "page": "general"
           }
+        },
+        "top-bar-order": {
+          "default": [],
+          "description": "The order the user put the plugins' items in the top bar in, by their ids,\nleftmost first. Items it does not name follow those it does, in the order\ntheir plugins give them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "type": "object"

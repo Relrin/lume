@@ -34,7 +34,8 @@ import { WindowControls } from "./WindowControls.tsx";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher.tsx";
 
 /** The parts of the bar a press is meant for, and so does not move the window. */
-const CONTROLS = "button, input, textarea, select, a, [role=menu], [role=dialog], .tab";
+const CONTROLS =
+  "button, input, textarea, select, a, [role=menu], [role=dialog], .tab, .status-slot > [data-plugin]";
 
 /** The parts of the bar that put Escape to a use of their own. */
 const KEEPS_ESCAPE = "[role=menu], [role=dialog], input, textarea";

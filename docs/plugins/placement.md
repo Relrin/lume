@@ -168,6 +168,11 @@ The rules, in full:
 4. Things placed against each other in a circle lose their neighbours, with a warning, and are
    placed by their orders.
 
+In the top bar the user has the last word: dragging an item along the bar, or choosing Move left
+or Move right from the menu a right click on it opens, puts the items in an order of the user's
+own, kept in `window.top-bar-order`. The items it names come first, in its order; the others follow
+as the rules above place them. Reset order in the same menu goes back to those rules.
+
 ### Order numbers
 
 The application's own things have orders spaced apart, so a number can fall between two of them:
