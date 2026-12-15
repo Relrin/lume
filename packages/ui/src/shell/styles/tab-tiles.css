@@ -150,4 +150,9 @@
     outline: none;
     user-select: text;
   }
+
+  /* In a tab with a colour, its own or its group's, the field is outlined in it. */
+  .tab[data-tinted="true"] > .tab-rename {
+    border-color: var(--tab-tint);
+  }
 }

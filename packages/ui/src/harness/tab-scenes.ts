@@ -189,6 +189,35 @@ function shelfArrived(app: ShellApp): Promise<boolean> {
   );
 }
 
+/** What a colour of the style sheet comes to where an element is. */
+function colorAt(element: Element, color: string): string {
+  const probe = document.createElement("span");
+  probe.style.color = color;
+  element.append(probe);
+  const found = getComputedStyle(probe).color;
+  probe.remove();
+  return found;
+}
+
+/** Starts renaming a tab, and says what its field is outlined in if not in `color`. */
+async function renameOutline(app: ShellApp, tab: string, color: string): Promise<void> {
+  const element = await tabOf(tab);
+  // The field of the tab before is gone first: one that goes ends the renaming.
+  app.tabUi.getState().endRename();
+  await until("the field before going", () =>
+    document.querySelector(".tab-rename") === null ? true : null,
+  );
+  app.tabUi.getState().startRename(tab);
+  const field = await until(`the field renaming tab ${tab}`, () =>
+    element.querySelector<HTMLInputElement>(".tab-rename"),
+  );
+  const found = getComputedStyle(field).borderTopColor;
+  const wanted = colorAt(element, color);
+  if (found !== wanted) {
+    throw new Error(`the field renaming tab ${tab} is outlined in ${found}, not ${wanted}`);
+  }
+}
+
 /** The scenes of the tabs, in the order they are run. */
 export const TAB_SCENES: readonly Scene[] = [
   {
@@ -213,6 +242,25 @@ export const TAB_SCENES: readonly Scene[] = [
       const closes = page.querySelectorAll(".tab-strip .tab-close").length;
       if (closes !== 2) problems.push(`the row shows ${closes} close buttons, not 2`);
       return problems;
+    },
+  },
+  {
+    // The field a tab is renamed in is outlined in the tab's colour, else its group's,
+    // else the theme's for what has the keyboard.
+    name: "tab-rename-colors",
+    window: {
+      ...GROUPED,
+      tabLooks: {
+        ...GROUPED.tabLooks,
+        t2: { title: "cargo test", color: "#c08040" },
+      },
+      groups: [{ tabs: [0, 1], name: "Billing", color: "teal", icon: "bug" }],
+    },
+    prepare: async (app) => {
+      await renameOutline(app, "t5", "var(--lume-color-border-focus)");
+      await renameOutline(app, "t3", "var(--lume-color-tab-purple)");
+      await renameOutline(app, "t1", "var(--lume-color-tab-teal)");
+      await renameOutline(app, "t2", "#c08040");
     },
   },
   {
