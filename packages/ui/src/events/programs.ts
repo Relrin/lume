@@ -252,7 +252,8 @@ export function isShell(program: string): boolean {
  * machines. One of them at the prompt is the shell's command for as long as it is
  * open, which says nothing of whether anything is under way.
  */
-const WORKED_IN: ReadonlySet<string> = new Set([
+/** The coding agents known here by the names of their programs. */
+const AGENTS: ReadonlySet<string> = new Set([
   ...KINDS.agent,
   ...OWN.claude,
   ...OWN.cline,
@@ -263,6 +264,15 @@ const WORKED_IN: ReadonlySet<string> = new Set([
   ...OWN.qwen,
   "pi",
   "agy",
+]);
+
+/** Whether a program is a coding agent, by its name. */
+export function isAgent(program: string): boolean {
+  return AGENTS.has(programKey(program));
+}
+
+const WORKED_IN: ReadonlySet<string> = new Set([
+  ...AGENTS,
   ...KINDS.editor,
   ...OWN.emacs,
   ...OWN.helix,

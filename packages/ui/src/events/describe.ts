@@ -14,6 +14,7 @@ import type { DisconnectReason, ExitStatus, Launcher, ProgramStatus } from "../t
 import type { Activity } from "./activity.ts";
 import {
   distributionIcon,
+  isAgent,
   isProgramIcon,
   isScriptRuntime,
   isShell,
@@ -118,6 +119,11 @@ export interface PaneDescription {
   readonly activity: Activity;
   /** Whether another view of the same session decides the terminal's size. */
   readonly sizedElsewhere: boolean;
+  /**
+   * Whether a coding agent runs in it: the program it is named after is one, or the
+   * pane was started as one.
+   */
+  readonly agent: boolean;
 }
 
 /** What each status is called, and how much it presses: the first that holds is shown. */
@@ -153,6 +159,39 @@ function commandProgram(command: string | undefined): string | undefined {
 function launcherProgram(launcher: Launcher | undefined): string | undefined {
   if (launcher?.type !== "shell" || launcher.program.trim() === "") return undefined;
   return programName(launcher.program);
+}
+
+/** The program a distribution's pane was started with in place of its shell, if one. */
+function wslCommandProgram(launcher: Launcher | undefined): string | undefined {
+  if (launcher?.type !== "wsl") return undefined;
+  const first = launcher.command?.[0]?.trim();
+  return first ? programName(first) : undefined;
+}
+
+/**
+ * Whether a pane runs a coding agent now, read from the same things its description is,
+ * without the rest of the description: for what the keyboard and the mouse do there.
+ */
+export function runsAgent(
+  report: PaneReport,
+  facts: Pick<PaneFacts, "launcher" | "profile" | "server">,
+  profiles: ProfileList | null,
+): boolean {
+  if (report.exit !== undefined || (facts.server ?? null) !== null) return false;
+  const launcher =
+    report.launcher ??
+    facts.launcher ??
+    findProfile(profiles, report.profile ?? facts.profile)?.launcher;
+  const started = launcherProgram(launcher) ?? wslCommandProgram(launcher);
+  if (started !== undefined && isAgent(started)) return true;
+  const command = report.command;
+  const typed = command?.state === "running" ? commandProgram(command.command) : undefined;
+  if (typed !== undefined && isAgent(typed)) return true;
+  const foreground = report.foreground ? programName(report.foreground.name) : undefined;
+  if (foreground === undefined || launcher?.type === "wsl" || launcher?.type === "ssh")
+    return false;
+  // A program run as a script shows its runtime below the shell: the command line says more.
+  return isAgent(foreground);
 }
 
 /** The status record that presses most, if a program has said anything. */
@@ -368,6 +407,7 @@ export function describePane(
     ended,
     activity: report.activity,
     sizedElsewhere: report.sizedElsewhere === true && ended === null,
+    agent: server === null && ended === null && runsAgent(report, facts, context.profiles),
   };
 }
 

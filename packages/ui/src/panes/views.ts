@@ -54,6 +54,7 @@ export type SharedServices = Omit<
   ViewServices,
   | "shortcut"
   | "menu"
+  | "pastesOnRightClick"
   | "attached"
   | "reported"
   | "exited"
@@ -86,6 +87,8 @@ export interface ViewsServices {
     at: { readonly clientX: number; readonly clientY: number },
     selection: boolean,
   ): void;
+  /** Whether the other button pastes in a pane's terminal, where a coding agent runs. */
+  pastesOnRightClick(pane: PaneId): boolean;
   /** Told that a pane's terminal has taken the keyboard. */
   keyboard(pane: PaneId): void;
   /** Told that the search of a pane's terminal has caught up with the terminal. */
@@ -400,6 +403,7 @@ export class PaneViews {
         ...shared,
         shortcut: (event, context) => this.#services.shortcut(pane, event, context.alternateScreen),
         menu: (at, selection) => this.#services.menu(pane, at, selection),
+        pastesOnRightClick: () => this.#services.pastesOnRightClick(pane),
         attached: (about) => {
           reports.attached(pane, about);
           retitle();

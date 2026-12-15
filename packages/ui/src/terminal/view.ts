@@ -199,6 +199,12 @@ export interface ViewServices {
    */
   menu(at: { readonly clientX: number; readonly clientY: number }, selection: boolean): void;
   /**
+   * Whether the other button pastes in this terminal, as it does where a coding agent
+   * runs: there it pastes while nothing is selected, whether or not the program follows
+   * the mouse, and Shift held with it still opens the menu.
+   */
+  pastesOnRightClick(): boolean;
+  /**
    * Told that the view now shows another session, with what the core said it runs, or
    * none: what was reported of the session before is no longer the view's.
    */
@@ -1905,6 +1911,8 @@ export class TerminalView implements FrameView {
 
     if (pointerRoute(terminal.mouseTracking(), event.shiftKey) === "report") {
       if (!button) return;
+      // A press of the other button that pastes is not the program's: its menu event pastes.
+      if (button === "right" && this.#rightClickPastes(event)) return;
       session.send(
         this.#mouse.encode(terminal, {
           action: "press",
@@ -2002,14 +2010,30 @@ export class TerminalView implements FrameView {
     );
   }
 
+  /** Whether a press of the other button pastes here, in place of opening the menu. */
+  #rightClickPastes(event: MouseEvent): boolean {
+    const terminal = this.#session?.terminal;
+    return (
+      terminal !== undefined &&
+      !event.shiftKey &&
+      !hasSelection(terminal) &&
+      this.#services.pastesOnRightClick()
+    );
+  }
+
   /**
    * The other button opens the terminal's menu, unless the program follows the mouse:
-   * then the press is the program's, and Shift held with it asks for the menu.
+   * then the press is the program's, and Shift held with it asks for the menu. Where it
+   * pastes, it pastes while nothing is selected.
    */
   #onContextMenu(event: MouseEvent): void {
     event.preventDefault();
     const terminal = this.#session?.terminal;
     if (!terminal) return;
+    if (this.#rightClickPastes(event)) {
+      void this.#paste();
+      return;
+    }
     if (pointerRoute(terminal.mouseTracking(), event.shiftKey) === "report") return;
     this.#services.menu({ clientX: event.clientX, clientY: event.clientY }, hasSelection(terminal));
   }

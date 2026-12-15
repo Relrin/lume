@@ -10,6 +10,7 @@ import { Commands } from "../../commands/run.ts";
 import { connectionDialog } from "../../connections/store.ts";
 import type { CoreClient } from "../../core/client.ts";
 import { CardDrag } from "../../drag/controller.ts";
+import { runsAgent } from "../../events/describe.ts";
 import type { TabAreaController } from "../../layout/controller.ts";
 import { selectActiveTab, selectFocus } from "../../layout/selectors.ts";
 import type { PaneId } from "../../layout/types.ts";
@@ -23,6 +24,7 @@ import type { KeyLayout } from "../../terminal/keyboard.ts";
 import type { PromptStore } from "../../terminal/prompts.ts";
 import type { Appearance } from "../../theme.ts";
 import { mayRun, type ClosingApp } from "../closing.ts";
+import { paneFacts } from "../describing.ts";
 import { focusBar } from "../focus-bar.ts";
 import { sentence, type NoticeStore } from "../notices.ts";
 import { folderDialog } from "../open-folder.ts";
@@ -51,6 +53,12 @@ export interface ViewsDeps {
 export function createViews(deps: ViewsDeps): PaneViews {
   const { stores, vt, host, client, input, search } = deps;
   const { layout, config, plugins, tabUi } = stores;
+  const agentIn = (pane: PaneId): boolean =>
+    runsAgent(
+      stores.reports.get(pane),
+      paneFacts(layout.getState(), pane, stores.rex.getState().list),
+      stores.profiles.getState().list,
+    );
   return new PaneViews({
     shared: {
       vt,
@@ -92,6 +100,7 @@ export function createViews(deps: ViewsDeps): PaneViews {
       const contexts = new Set(["terminal"]);
       if (alternateScreen) contexts.add("alt-screen");
       if (layout.getState().floats[pane]) contexts.add("floating");
+      if (agentIn(pane)) contexts.add("agent");
       return input.shortcuts.handle(event, input.withPlugins(contexts));
     },
     menu: (pane, at, selection) =>
@@ -101,6 +110,7 @@ export function createViews(deps: ViewsDeps): PaneViews {
         anchor: { left: at.clientX, top: at.clientY, bottom: at.clientY },
         selection,
       }),
+    pastesOnRightClick: (pane) => agentIn(pane),
     keyboard: (pane) => search.get().setKeyboard(pane, "terminal"),
     searched: (pane) => search.get().touched(pane),
   });

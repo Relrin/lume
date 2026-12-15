@@ -239,9 +239,10 @@ impl fmt::Display for KeySequence {
 }
 
 /// The places a binding can be said to hold in.
-pub const CONTEXTS: [&str; 6] = [
+pub const CONTEXTS: [&str; 7] = [
     "terminal",
     "alt-screen",
+    "agent",
     "floating",
     "palette",
     "search",

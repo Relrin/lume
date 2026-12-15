@@ -518,8 +518,8 @@ A key is a name like any other the plugin gives: lower-case words, 31 characters
 condition nobody has set does not hold.
 
 A keybinding's `when` can also name the application's own contexts, as the configuration's
-keybindings do: `terminal`, `alt-screen`, `floating`, `palette`, `search`, `settings`, and
-`panel:<panel id>`.
+keybindings do: `terminal`, `alt-screen`, `agent` (a terminal where a coding agent runs),
+`floating`, `palette`, `search`, `settings`, and `panel:<panel id>`.
 
 ## What cannot be placed
 

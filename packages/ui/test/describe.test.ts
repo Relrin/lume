@@ -6,6 +6,7 @@ import type { Profile, ProfileList } from "../src/core/types.ts";
 import {
   describePane,
   paneLabel,
+  runsAgent,
   type DescribeContext,
   type PaneFacts,
 } from "../src/events/describe.ts";
@@ -303,6 +304,53 @@ describe("what a pane is called and where it is", () => {
         WINDOWS,
       ),
     ).toMatchObject({ name: "claude", running: false });
+  });
+
+  it("knows the panes a coding agent runs in, here and in a distribution", () => {
+    const wsl = { ...NO_FACTS, profile: "auto.wsl.Ubuntu" };
+    const agentIn = (more: Partial<PaneReport>, facts: PaneFacts = NO_FACTS) => {
+      const together = runsAgent(report(more), facts, PROFILES);
+      expect(describePane(report(more), facts, WINDOWS).agent).toBe(together);
+      return together;
+    };
+    // Typed at a distribution's prompt: its shell says so, and the program in front is wsl.
+    expect(
+      agentIn(
+        {
+          profile: "auto.wsl.Ubuntu",
+          foreground: { pid: 3, name: "wsl" },
+          command: { state: "running", command: "claude --model opus" },
+        },
+        wsl,
+      ),
+    ).toBe(true);
+    expect(agentIn({ profile: "auto.wsl.Ubuntu", foreground: { pid: 3, name: "wsl" } }, wsl)).toBe(
+      false,
+    );
+    // Started in a distribution in place of its shell.
+    expect(agentIn({ launcher: { type: "wsl", distro: "Ubuntu", command: ["claude"] } })).toBe(
+      true,
+    );
+    // Started straight into one here, and typed here.
+    expect(
+      agentIn({
+        launcher: { type: "shell", program: "C:\\bin\\codex.exe", args: [], login: false },
+      }),
+    ).toBe(true);
+    expect(agentIn({ launcher: PWSH, foreground: { pid: 4, name: "claude" } })).toBe(true);
+    expect(
+      agentIn({
+        launcher: PWSH,
+        foreground: { pid: 4, name: "node" },
+        command: { state: "running", command: "gemini" },
+      }),
+    ).toBe(true);
+    // Not an editor, not a shell, and not once it ended.
+    expect(agentIn({ launcher: PWSH, foreground: { pid: 4, name: "nvim" } })).toBe(false);
+    expect(agentIn({ launcher: PWSH })).toBe(false);
+    expect(
+      agentIn({ launcher: PWSH, foreground: { pid: 4, name: "claude" }, exit: { code: 0 } }),
+    ).toBe(false);
   });
 
   it("falls back to where the pane started, and to a plain word", () => {

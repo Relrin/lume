@@ -69,6 +69,11 @@ const SCROLLBACK: &str = "terminal && !alt-screen";
 
 const TERMINAL: &str = "terminal";
 
+/// Where a coding agent runs in the terminal. Agents read the clipboard on Ctrl+V for
+/// pictures only, which inside a Linux distribution on Windows finds nothing, so there
+/// the key pastes as other terminals on Windows have it.
+const AGENT_TERMINAL: &str = "terminal && agent";
+
 /// Where the keyboard is in the bar that searches a terminal. The key that opens the
 /// bar holds there too, and goes back to what was typed.
 const SEARCH: &str = "search";
@@ -79,6 +84,7 @@ const DEFAULTS: &[Row] = &[
     ("ctrl+insert", "lume.terminal.copy", TERMINAL),
     ("ctrl+shift+v", "lume.terminal.paste", TERMINAL),
     ("shift+insert", "lume.terminal.paste", TERMINAL),
+    ("ctrl+v", "lume.terminal.paste", AGENT_TERMINAL),
     ("ctrl+shift+k", "lume.terminal.clear", TERMINAL),
     ("ctrl+=", "lume.view.zoom-in", ""),
     ("ctrl+shift+=", "lume.view.zoom-in", ""),
@@ -208,6 +214,11 @@ pub const SHELL_KEY_EXCEPTIONS: &[(&str, &str)] = &[
         "copy, as terminals had it before Ctrl+Shift+C; no shell binds it",
     ),
     ("shift+insert", "paste, in the same way"),
+    (
+        "ctrl+v",
+        "paste, only where a coding agent runs; agents take the key to look for a picture \
+         on the clipboard, which finds none inside a Linux distribution on Windows",
+    ),
     (
         "ctrl+tab",
         "the next tab; a program receives the same bytes for it as for Tab, so none relies on it",
@@ -709,7 +720,13 @@ mod tests {
         assert_eq!(command("ctrl+shift+v"), Some("lume.terminal.paste"));
         assert_eq!(command("shift+insert"), Some("lume.terminal.paste"));
         assert_eq!(command("ctrl+c"), None);
-        assert_eq!(command("ctrl+v"), None);
+        // Ctrl+V pastes only where a coding agent runs: everywhere else it is the program's.
+        assert_eq!(command("ctrl+v"), Some("lume.terminal.paste"));
+        let paste = windows
+            .iter()
+            .find(|binding| binding.keys == KeySequence::parse("ctrl+v").unwrap())
+            .unwrap();
+        assert_eq!(write_when(&paste.when), "agent && terminal");
         assert_eq!(command("ctrl+alt+3"), Some("lume.tab.activate"));
 
         let mac = keymap("", Platform::Macos);
