@@ -538,6 +538,29 @@ impl Plugins {
         let window = panes
             .focused_window()
             .ok_or_else(|| api_error(ErrorCode::Failed, "there is no window to open it in"))?;
+        let place = options.place.unwrap_or_default();
+        if place == SpawnPlace::Instead {
+            if beside.is_none() {
+                return Err(api_error(
+                    ErrorCode::Invalid,
+                    "a terminal opened instead of a pane names that pane",
+                ));
+            }
+            // Taking a pane's place closes it, which is changing the layout.
+            let may_close = self
+                .inner()
+                .loaded
+                .get(local)
+                .is_some_and(|loaded| grant_of(&loaded.grants, Kind::LayoutWrite).is_some());
+            self.broker
+                .record(local, Kind::LayoutWrite, None, may_close);
+            if !may_close {
+                return Err(api_error(
+                    ErrorCode::Denied,
+                    format!("{local} has no permission to close panes"),
+                ));
+            }
+        }
         let content = NewContent::Terminal(SpawnRequest {
             profile,
             launcher,
@@ -545,8 +568,10 @@ impl Plugins {
             env: options.env.unwrap_or_default().into_iter().collect(),
             ..SpawnRequest::default()
         });
-        let place = options.place.unwrap_or_default();
         let intent = match (place, beside.or_else(|| panes.focused_pane(window))) {
+            // In a pane's place the program starts at that pane's size, and the panes
+            // beside it keep theirs.
+            (SpawnPlace::Instead, Some(pane)) => Intent::Replace { pane, content },
             (SpawnPlace::Right | SpawnPlace::Down, Some(pane)) => Intent::Split {
                 pane,
                 dir: if place == SpawnPlace::Right {

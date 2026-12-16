@@ -744,6 +744,9 @@ pub enum SpawnPlace {
     Right,
     /// Below it.
     Down,
+    /// In the place of the pane `pane` names, which is closed: the terminal starts at
+    /// that pane's size, so that its program draws its first screen at the size it keeps.
+    Instead,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, JsonSchema)]
@@ -768,7 +771,7 @@ pub struct SessionSpawnOptions {
     #[serde(default)]
     pub env: Option<std::collections::BTreeMap<String, String>>,
     /// The pane it opens beside, for `right` and `down`: the pane that has the keyboard
-    /// if left out.
+    /// if left out. For `instead`, the pane it takes the place of, which must be named.
     #[serde(default)]
     pub pane: Option<String>,
     /// A distribution of WSL to open it in, by the id `machines.list` gives, where no

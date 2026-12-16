@@ -192,6 +192,50 @@ fn closing_a_pane_gives_its_share_to_its_neighbours() {
 }
 
 #[test]
+fn a_pane_put_in_another_s_place_takes_its_share_and_the_others_keep_theirs() {
+    let (mut workspace, window, tab, a) = one_pane();
+    let b = split(&mut workspace, a, Dir::Right);
+    let c = split(&mut workspace, b, Dir::Right);
+    let before = root_split(&workspace, tab).1;
+    focus_pane(&mut workspace, a);
+    let content = NewContent::PluginView {
+        plugin: "acme.tools".to_owned(),
+        view: "chat".to_owned(),
+        state: serde_json::Value::Null,
+    };
+    let (changes, created) = must(&mut workspace, Intent::Replace { pane: b, content });
+    let d = created.pane.unwrap();
+    assert_eq!(
+        root_split(&workspace, tab),
+        (Axis::Row, before, vec![a, d, c])
+    );
+    assert!(workspace.pane(b).is_none());
+    assert!(changes.contains(&LayoutChange::PaneClosed {
+        pane: b,
+        content: PaneContent::Terminal(Default::default()),
+    }));
+    // The new pane has the keyboard, as a pane that is split off does.
+    assert_eq!(focus(&workspace, window), Some(d));
+
+    // A terminal put in a pane's place starts a session, which is asked for first.
+    let terminal = Intent::Replace {
+        pane: d,
+        content: NewContent::Terminal(SpawnRequest::default()),
+    };
+    assert!(needs(&workspace, &terminal).is_some());
+    assert_eq!(
+        refused(
+            &mut workspace,
+            Intent::Replace {
+                pane: NOWHERE,
+                content: NewContent::Terminal(SpawnRequest::default())
+            }
+        ),
+        IntentError::NoSuchPane(NOWHERE)
+    );
+}
+
+#[test]
 fn closing_the_last_pane_of_a_tab_closes_the_tab() {
     let (mut workspace, window, first_tab, a) = one_pane();
     let (second_tab, b) = open_tab(&mut workspace, window);

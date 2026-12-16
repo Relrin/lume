@@ -1469,7 +1469,7 @@ Something a session reported, as a plugin hears it.
 | `cwd` | `string` | optional. The folder it starts in. |
 | `env` | `Record<string, string>` | optional. Variables added to the program's environment. Only with `program`. |
 | `machine` | `string` | optional. A distribution of WSL to open it in, by the id `machines.list` gives, where no profile is named: the profile that starts that distribution is used, and a `program` runs there as with such a profile. |
-| `pane` | `string` | optional. The pane it opens beside, for `right` and `down`: the pane that has the keyboard if left out. |
+| `pane` | `string` | optional. The pane it opens beside, for `right` and `down`: the pane that has the keyboard if left out. For `instead`, the pane it takes the place of, which must be named. |
 | `place` | `SpawnPlace` | optional.  |
 | `program` | `string` | optional. A program to run in it in place of the profile's shell, by its name alone, as `claude`. The plugin needs the `process.run` permission over it as well. With a profile that starts a distribution of WSL the program runs there, and the plugin needs `process.run-elsewhere` over it and the user's yes to that machine (`machines.allow`) instead; the session's `program` is then the program's name. |
 
@@ -1529,7 +1529,7 @@ A program that is started and left running.
 
 Where a new terminal opens.
 
-`"tab" \| "right" \| "down"`
+`"tab" \| "right" \| "down" \| "instead"`
 
 ### `Spawned`
 

@@ -416,6 +416,10 @@ fn request_mut(intent: &mut Intent) -> Option<&mut SpawnRequest> {
             content: NewContent::Terminal(request),
             ..
         }
+        | Intent::Replace {
+            content: NewContent::Terminal(request),
+            ..
+        }
         | Intent::TabNew {
             content: NewContent::Terminal(request),
             ..
@@ -812,7 +816,9 @@ impl Panes {
         let workspace = self.workspace();
         let unsized_window = match needs(&workspace, &intent) {
             Some(request) if request.size.is_none() => match &intent {
-                Intent::Split { pane, .. } => workspace.window_of(*pane),
+                Intent::Split { pane, .. } | Intent::Replace { pane, .. } => {
+                    workspace.window_of(*pane)
+                }
                 Intent::TabNew { window, .. } | Intent::ScratchShow { window, .. } => Some(*window),
                 _ => None,
             },

@@ -82,6 +82,9 @@ export function remoteTarget(deps: RequestDeps): RemoteTarget {
       if (intent.type === "split") {
         const tab = state.tabs[state.paneTabs[intent.pane] ?? ""];
         beside = (tab ? panesOf(tab.root).length : 1) + 1;
+      } else if (intent.type === "replace") {
+        const tab = state.tabs[state.paneTabs[intent.pane] ?? ""];
+        beside = tab ? panesOf(tab.root).length : 1;
       }
       // The new pane's text is the size its profile asks for: the one the intent names,
       // or, for a split, the divided pane's.

@@ -59,6 +59,10 @@ pub fn needs<'a>(workspace: &Workspace, intent: &'a Intent) -> Option<&'a SpawnR
             content: NewContent::Terminal(request),
             ..
         }
+        | Intent::Replace {
+            content: NewContent::Terminal(request),
+            ..
+        }
         | Intent::TabNew {
             content: NewContent::Terminal(request),
             ..
@@ -695,6 +699,22 @@ fn change(
             let new = new_pane(workspace, content, started);
             let id = new.id;
             place_beside(workspace, window, pane, dir, ratio, new)?;
+            focus(&mut workspace.windows[window], id);
+            created.pane = Some(id);
+        }
+        Intent::Replace { pane, content } => {
+            let (window, tab) = tiled(workspace, pane)?;
+            let new = new_pane(workspace, content, started);
+            let id = new.id;
+            let tab = &mut workspace.windows[window].centre.tabs[tab];
+            let slot = tab
+                .root
+                .pane_mut(pane)
+                .ok_or(IntentError::NoSuchPane(pane))?;
+            *slot = new;
+            if tab.zoomed == Some(pane) {
+                tab.zoomed = Some(id);
+            }
             focus(&mut workspace.windows[window], id);
             created.pane = Some(id);
         }

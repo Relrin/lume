@@ -220,6 +220,12 @@ export type Intent =
    */
   | { readonly type: "close"; readonly pane: PaneId; }
   /**
+   * Puts a new pane where a pane is, with its share of the space, and removes the
+   * pane it takes the place of: what a pane shows is changed without its neighbours
+   * growing or shrinking.
+   */
+  | { readonly type: "replace"; readonly content: NewContent; readonly pane: PaneId; }
+  /**
    * Gives a pane the keyboard.
    */
   | { readonly type: "focus"; readonly target: FocusTarget; }

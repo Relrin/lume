@@ -151,6 +151,14 @@ export function estimatePane(
       );
       return computeRects(after, box, gapPx).panes.find((placed) => placed.pane === NEW_PANE)?.rect;
     }
+    case "replace": {
+      // The new pane takes the rectangle of the pane whose place it takes.
+      const tab = state.tabs[state.paneTabs[intent.pane] ?? ""];
+      if (!tab) return undefined;
+      return computeRects(tidy(shapeOf(state, tab.root)), box, gapPx).panes.find(
+        (placed) => placed.pane === intent.pane,
+      )?.rect;
+    }
     case "tab_new":
     case "window_new":
       return computeRects({ type: "pane", id: NEW_PANE }, box, gapPx).panes[0]?.rect;

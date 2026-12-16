@@ -42,6 +42,10 @@ pub enum Intent {
     },
     /// Removes a pane. A tab that loses its last pane goes with it.
     Close { pane: PaneId },
+    /// Puts a new pane where a pane is, with its share of the space, and removes the
+    /// pane it takes the place of: what a pane shows is changed without its neighbours
+    /// growing or shrinking.
+    Replace { pane: PaneId, content: NewContent },
     /// Gives a pane the keyboard.
     Focus { target: FocusTarget },
     /// Gives the keyboard to the pane next to the focused one in a direction. Nothing
@@ -371,6 +375,7 @@ impl Intent {
     pub fn new_content_mut(&mut self) -> Option<&mut NewContent> {
         match self {
             Intent::Split { content, .. }
+            | Intent::Replace { content, .. }
             | Intent::TabNew { content, .. }
             | Intent::WindowNew { content, .. } => Some(content),
             Intent::ScratchShow { content, .. } => content.as_mut(),

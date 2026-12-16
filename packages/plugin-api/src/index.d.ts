@@ -991,7 +991,7 @@ export interface SessionSpawnOptions {
   machine?: string;
   /**
    * The pane it opens beside, for `right` and `down`: the pane that has the keyboard
-   * if left out.
+   * if left out. For `instead`, the pane it takes the place of, which must be named.
    */
   pane?: string;
   place?: SpawnPlace;
@@ -1085,7 +1085,12 @@ export type SpawnPlace =
   /**
    * Below it.
    */
-  | "down";
+  | "down"
+  /**
+   * In the place of the pane `pane` names, which is closed: the terminal starts at
+   * that pane's size, so that its program draws its first screen at the size it keeps.
+   */
+  | "instead";
 
 /**
  * A program that runs, and the streams of its input and output.
