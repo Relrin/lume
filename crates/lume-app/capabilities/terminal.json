@@ -12,6 +12,7 @@
     "allow-session-attach",
     "allow-clipboard-read",
     "allow-clipboard-write",
+    "allow-clipboard-image",
     "allow-open-link",
     "allow-font-families",
     "allow-page-reply",

@@ -16,6 +16,28 @@ export interface ClipboardService {
   /** The text on the clipboard, or `null` when it holds none. */
   read(): Promise<string | null>;
   write(text: string): Promise<void>;
+  /**
+   * Saves the picture on the clipboard (a screenshot) as a file and gives its path, or
+   * `null` when it holds none. With `wsl`, the path a distribution of WSL sees it under.
+   */
+  picture(wsl: boolean): Promise<string | null>;
+}
+
+/**
+ * Where a picture pasted in a terminal goes: to a coding agent on this machine, to one in
+ * WSL, to one on another machine (which cannot be given a file of this one), or nowhere,
+ * where no agent runs and a paste is text only.
+ */
+export type PictureTarget = "here" | "wsl" | "elsewhere" | null;
+
+/**
+ * The path of a pasted picture as it is typed for the agent: as it is where nothing in it
+ * needs quoting, else in the quotes its shell's paths take (a coding agent takes a pasted
+ * path the way a dropped file's path arrives).
+ */
+export function picturePath(path: string, unix: boolean): string {
+  if (unix) return /^[\w@%+=:,./-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`;
+  return /[\s&()[\]{}^=;!'+,`~]/.test(path) ? `"${path}"` : path;
 }
 
 /** What to do with text about to be pasted. */

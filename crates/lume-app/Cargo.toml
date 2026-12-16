@@ -31,6 +31,7 @@ lume-pty.workspace = true
 lume-rex.workspace = true
 lume-session.workspace = true
 notify.workspace = true
+png.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri.workspace = true

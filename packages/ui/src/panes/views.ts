@@ -47,6 +47,7 @@ import {
   type ViewSettings,
 } from "../terminal/view.ts";
 import type { PaneReports } from "../events/store.ts";
+import type { PictureTarget } from "../terminal/clipboard.ts";
 import type { PaneTitles } from "./titles.ts";
 
 /** What every view of the window shares. */
@@ -55,6 +56,7 @@ export type SharedServices = Omit<
   | "shortcut"
   | "menu"
   | "pastesOnRightClick"
+  | "pictureTarget"
   | "attached"
   | "reported"
   | "exited"
@@ -89,6 +91,8 @@ export interface ViewsServices {
   ): void;
   /** Whether the other button pastes in a pane's terminal, where a coding agent runs. */
   pastesOnRightClick(pane: PaneId): boolean;
+  /** Where a picture pasted in a pane's terminal goes (see `ViewServices.pictureTarget`). */
+  pictureTarget(pane: PaneId): PictureTarget;
   /** Told that a pane's terminal has taken the keyboard. */
   keyboard(pane: PaneId): void;
   /** Told that the search of a pane's terminal has caught up with the terminal. */
@@ -404,6 +408,7 @@ export class PaneViews {
         shortcut: (event, context) => this.#services.shortcut(pane, event, context.alternateScreen),
         menu: (at, selection) => this.#services.menu(pane, at, selection),
         pastesOnRightClick: () => this.#services.pastesOnRightClick(pane),
+        pictureTarget: () => this.#services.pictureTarget(pane),
         attached: (about) => {
           reports.attached(pane, about);
           retitle();

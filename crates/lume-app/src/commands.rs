@@ -351,6 +351,27 @@ pub async fn clipboard_read(
     clipboard.read().await
 }
 
+/// Saves the picture on the system clipboard (a screenshot) as a PNG file and gives its
+/// path, or nothing when the clipboard holds no picture. A terminal pastes the path to a
+/// coding agent, which takes a picture as a file. With `wsl` the path is the one a
+/// distribution sees the file under (`/mnt/c/...`).
+#[tauri::command]
+pub async fn clipboard_image(
+    clipboard: State<'_, ClipboardThread>,
+    wsl: bool,
+) -> Result<Option<String>, CommandError> {
+    let Some(path) = clipboard.save_picture().await? else {
+        return Ok(None);
+    };
+    let path = path.to_string_lossy().into_owned();
+    if !wsl {
+        return Ok(Some(path));
+    }
+    lume_session::wsl::windows_to_mnt(&path)
+        .map(Some)
+        .ok_or_else(|| CommandError::internal(format!("`{path}` cannot be reached from WSL")))
+}
+
 /// Puts text on the system clipboard.
 #[tauri::command]
 pub async fn clipboard_write(

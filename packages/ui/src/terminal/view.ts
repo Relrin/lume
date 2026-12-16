@@ -95,6 +95,8 @@ import {
   pastePreview,
   ProgramClipboard,
   type ClipboardService,
+  type PictureTarget,
+  picturePath,
 } from "./clipboard.ts";
 import type { CursorWatch } from "./cursor-fx.ts";
 import {
@@ -204,6 +206,11 @@ export interface ViewServices {
    * the mouse, and Shift held with it still opens the menu.
    */
   pastesOnRightClick(): boolean;
+  /**
+   * Where a picture on the clipboard goes when this terminal is pasted into: a coding
+   * agent takes one as a file, so the picture is saved and its path pasted.
+   */
+  pictureTarget(): PictureTarget;
   /**
    * Told that the view now shows another session, with what the core said it runs, or
    * none: what was reported of the session before is no longer the view's.
@@ -1800,6 +1807,8 @@ export class TerminalView implements FrameView {
     let text: string | null;
     try {
       text = given ?? (await clipboard.read());
+      // No text: a coding agent here is given a picture on the clipboard as its file.
+      if ((text === null || text === "") && given === undefined) text = await this.#picture();
     } catch (error) {
       prompts.notice(`The clipboard could not be read: ${describe(error)}`);
       return;
@@ -1822,6 +1831,24 @@ export class TerminalView implements FrameView {
     if (this.#session !== session || session.exit !== undefined) return;
     session.send(encodePaste(session.terminal, text));
     this.#typed();
+  }
+
+  /** The path to paste for the picture on the clipboard, where this terminal takes one. */
+  async #picture(): Promise<string | null> {
+    const target = this.#services.pictureTarget();
+    if (target === null) return null;
+    if (target === "elsewhere") {
+      const path = await this.#services.clipboard.picture(false);
+      if (path !== null) {
+        this.#services.prompts.notice(
+          "A picture can be pasted to an agent on this machine or in WSL, not on another machine.",
+        );
+      }
+      return null;
+    }
+    const path = await this.#services.clipboard.picture(target === "wsl");
+    if (path === null) return null;
+    return picturePath(path, target === "wsl" || this.#services.platform !== "windows");
   }
 
   #onPasteEvent(event: ClipboardEvent): void {

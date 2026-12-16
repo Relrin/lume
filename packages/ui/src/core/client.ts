@@ -440,6 +440,15 @@ export class CoreClient {
     return this.transport.command("clipboard_read");
   }
 
+  /**
+   * Saves the picture on the system clipboard as a file and gives its path, or nothing
+   * when the clipboard holds no picture. With `wsl` the path is the one a distribution
+   * of WSL sees the file under.
+   */
+  clipboardImage(wsl: boolean): Promise<string | null> {
+    return this.transport.command("clipboard_image", { wsl });
+  }
+
   /** Puts text on the system clipboard. */
   clipboardWrite(text: string): Promise<void> {
     return this.transport.command("clipboard_write", { text });

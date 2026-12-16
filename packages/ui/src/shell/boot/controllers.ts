@@ -72,6 +72,7 @@ export function createViews(deps: ViewsDeps): PaneViews {
       clipboard: {
         read: () => client.clipboardRead(),
         write: (text) => client.clipboardWrite(text),
+        picture: (wsl) => client.clipboardImage(wsl),
       },
       // A link one of the plugins' views offers to open is the application's to
       // decide about, with the user where there is a choice.
@@ -111,6 +112,12 @@ export function createViews(deps: ViewsDeps): PaneViews {
         selection,
       }),
     pastesOnRightClick: (pane) => agentIn(pane),
+    pictureTarget: (pane) => {
+      if (!agentIn(pane)) return null;
+      const facts = paneFacts(layout.getState(), pane, stores.rex.getState().list);
+      if (facts.server !== null || facts.launcher?.type === "ssh") return "elsewhere";
+      return facts.launcher?.type === "wsl" ? "wsl" : "here";
+    },
     keyboard: (pane) => search.get().setKeyboard(pane, "terminal"),
     searched: (pane) => search.get().touched(pane),
   });

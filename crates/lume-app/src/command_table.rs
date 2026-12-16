@@ -29,6 +29,7 @@ commands! {
     commands::session_list                 => [harness];
     commands::clipboard_read               => [terminal];
     commands::clipboard_write              => [terminal, settings];
+    commands::clipboard_image              => [terminal];
     commands::open_link                    => [terminal];
     commands::font_families                => [terminal, settings];
     commands::page_reply                   => [terminal, harness];

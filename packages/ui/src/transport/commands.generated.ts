@@ -17,6 +17,7 @@ export type CommandName =
   | "session_list"
   | "clipboard_read"
   | "clipboard_write"
+  | "clipboard_image"
   | "open_link"
   | "font_families"
   | "page_reply"
