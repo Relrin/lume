@@ -294,6 +294,35 @@ so it is refused as `too_large`.
 
 Any other kind written with `prompt = "each"` is an error in the manifest.
 
+### Typing without asking each time
+
+A plugin that types into terminals while the user is away, as one that carries work from one
+agent to the next does, cannot have every use approved. It asks once instead:
+
+```js
+const grant = await lume.panes.grant([from, to], {
+  reason: "Hand the backend agent's notes to the client agent when it is done.",
+  minutes: 120,
+});
+if (grant !== null) await lume.panes.write(to, text, { grant });
+```
+
+The user is shown the plugin's name, the panes, how long and the reason, and warned that they will
+not see the text first. Their yes is narrow:
+
+- It is the plugin's own. Another plugin cannot use it.
+- It covers the panes named, each only while it shows the session it showed then. A pane whose
+  session ended, or that came to show another, is no longer covered.
+- It ends when its time is up (an hour unless `minutes` says otherwise, eight hours at most), when
+  the plugin calls `lume.panes.revoke(grant)`, when the plugin is changed, turned off or removed,
+  and when Lume closes. It is never written to disk.
+- It outlasts the plugin's code being stopped for being idle, so keep the grant with `lume.kv` if
+  the work may take that long.
+
+A write with a grant that has ended or does not cover the pane fails as `denied`: it does not fall
+back to asking. A plugin holds eight grants at most, each over sixteen panes at most. Ask when the
+user started what needs it, and revoke when that is done. Their answer is written to the audit log.
+
 ## Optional permissions
 
 A plugin that needs something only sometimes can ask for it while it runs, instead of at install.

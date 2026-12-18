@@ -611,11 +611,20 @@ export interface PaneWorkspace {
 }
 
 export interface PaneWrite {
+  options?: PaneWriteOptions;
   pane: string;
   /**
    * What is typed, as it is: a line ends with `\r` to be run.
    */
   text: string;
+}
+
+export interface PaneWriteOptions {
+  /**
+   * What `panes.grant` gave: with it the user is not asked about this use. One that
+   * has ended, or does not cover the pane, fails the call as `denied`.
+   */
+  grant?: string;
 }
 
 /**
@@ -701,6 +710,32 @@ export interface PanelsSetChildren {
    */
   path: string[];
   rows: PanelRow[];
+}
+
+export interface PanesGrant {
+  options?: PanesGrantOptions;
+  /**
+   * The panes it covers, sixteen at most.
+   */
+  panes: string[];
+}
+
+export interface PanesGrantOptions {
+  /**
+   * How long it lasts, in minutes: an hour if left out, eight hours at most.
+   */
+  minutes?: number;
+  /**
+   * Why the plugin asks, in a sentence the user is shown as the plugin's words.
+   */
+  reason?: string;
+}
+
+export interface PanesRevoke {
+  /**
+   * What `panes.grant` gave.
+   */
+  grant: string;
 }
 
 export interface PermissionsRequest {
@@ -1757,11 +1792,29 @@ export interface LumeCalls {
     text(pane: string): Promise<string>;
     /**
      * Types into a terminal pane. Where the permission says so, the user is asked
-     *  first, shown the text.
+     *  first, shown the text, unless `options.grant` names a grant that covers the pane.
      *
      * Needs the `panes.write` permission.
      */
-    write(pane: string, text: string): Promise<void>;
+    write(pane: string, text: string, options?: PaneWriteOptions): Promise<void>;
+    /**
+     * Asks the user, once, to let the plugin type into the panes it names without
+     *  being asked each time, and gives a grant to pass to `panes.write`, or null if
+     *  they said no. The grant is the plugin's own. It covers each pane only while the
+     *  pane shows the session it showed then, and ends when its time is up, when it is
+     *  revoked, when the plugin is changed, turned off or removed, and with the
+     *  application. A plugin holds eight at most. To be called when the user asked for
+     *  what needs it, as by starting a run.
+     *
+     * Needs the `panes.write` permission.
+     */
+    grant(panes: string[], options?: PanesGrantOptions): Promise<string | null>;
+    /**
+     * Ends a grant `panes.grant` gave.
+     *
+     * Needs the `panes.write` permission.
+     */
+    revoke(grant: string): Promise<void>;
     /**
      * What the programs of a terminal pane use of the machine.
      *

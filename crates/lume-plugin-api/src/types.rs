@@ -720,6 +720,44 @@ pub struct PaneWrite {
     pub pane: String,
     /// What is typed, as it is: a line ends with `\r` to be run.
     pub text: String,
+    #[serde(default)]
+    pub options: PaneWriteOptions,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PaneWriteOptions {
+    /// What `panes.grant` gave: with it the user is not asked about this use. One that
+    /// has ended, or does not cover the pane, fails the call as `denied`.
+    #[serde(default)]
+    pub grant: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PanesGrantOptions {
+    /// Why the plugin asks, in a sentence the user is shown as the plugin's words.
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// How long it lasts, in minutes: an hour if left out, eight hours at most.
+    #[serde(default)]
+    pub minutes: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PanesGrant {
+    /// The panes it covers, sixteen at most.
+    pub panes: Vec<String>,
+    #[serde(default)]
+    pub options: PanesGrantOptions,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PanesRevoke {
+    /// What `panes.grant` gave.
+    pub grant: String,
 }
 
 /// What the programs of a pane use: the one it started and everything it started.

@@ -35,6 +35,7 @@ mod linked;
 mod manage;
 mod openers;
 mod system;
+mod typing;
 mod views;
 mod waits;
 
@@ -350,6 +351,8 @@ pub struct Plugins {
     audited: Mutex<manage::Audited>,
     /// The questions on show to the user, whose time no call is charged with.
     asked: waits::Asked,
+    /// The leaves the user gave plugins to type into terminals without asking each time.
+    typing: typing::Standing,
     /// Rung when what is installed should be read again though the lock file did not
     /// change: a package found changed as its code was about to start.
     read_again: tokio::sync::Notify,
@@ -450,6 +453,7 @@ impl Plugins {
             read: Arc::new(Mutex::new(contributions::Read::default())),
             audited: Mutex::new(manage::Audited::default()),
             asked: waits::Asked::default(),
+            typing: typing::Standing::default(),
             read_again: tokio::sync::Notify::new(),
         })
     }
@@ -764,6 +768,8 @@ impl Plugins {
                     previous
                 }
                 previous => {
+                    // It is not the plugin the user let type into their terminals.
+                    self.typing.end_all(&local);
                     if let Some(mut previous) = previous
                         && let Some(running) = previous.running.take()
                     {
@@ -821,6 +827,7 @@ impl Plugins {
         // Plugins that are no longer installed.
         for (local, mut gone) in old {
             self.registry.unregister_plugin(&local);
+            self.typing.end_all(&local);
             if let Some(running) = gone.running.take() {
                 running.plugin.stop();
                 released.push(local);

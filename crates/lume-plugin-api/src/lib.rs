@@ -38,7 +38,7 @@ use types::{
     FocusedPane, HostEntry, HostsConnect, HostsShow, PaneWorkspace, ServicesNotify,
     ServicesSubscribe, WorkspaceListed,
 };
-use types::{OpenedView, StreamGrant, StreamRevoke, UiOpenView};
+use types::{OpenedView, PanesGrant, PanesRevoke, StreamGrant, StreamRevoke, UiOpenView};
 
 /// The major version of the API, which a manifest's `api` names.
 pub const API_MAJOR: u32 = 1;
@@ -298,8 +298,18 @@ api! {
     /// What a terminal pane shows.
     PanesText = "panes.text"(pane): PaneRef => String, needs "panes.read";
     /// Types into a terminal pane. Where the permission says so, the user is asked
-    /// first, shown the text.
-    PanesWrite = "panes.write"(pane, text): PaneWrite => (), needs "panes.write";
+    /// first, shown the text, unless `options.grant` names a grant that covers the pane.
+    PanesWrite = "panes.write"(pane, text, options): PaneWrite => (), needs "panes.write";
+    /// Asks the user, once, to let the plugin type into the panes it names without
+    /// being asked each time, and gives a grant to pass to `panes.write`, or null if
+    /// they said no. The grant is the plugin's own. It covers each pane only while the
+    /// pane shows the session it showed then, and ends when its time is up, when it is
+    /// revoked, when the plugin is changed, turned off or removed, and with the
+    /// application. A plugin holds eight at most. To be called when the user asked for
+    /// what needs it, as by starting a run.
+    PanesGrant = "panes.grant"(panes, options): PanesGrant => Option<String>, needs "panes.write";
+    /// Ends a grant `panes.grant` gave.
+    PanesRevoke = "panes.revoke"(grant): PanesRevoke => (), needs "panes.write";
     /// What the programs of a terminal pane use of the machine.
     PanesStats = "panes.stats"(pane): PaneRef => PaneStats, needs "panes.read";
     /// Opens a terminal from one of the user's profiles.

@@ -350,7 +350,9 @@
   Object.assign(namespace(["panes"]), {
     list: () => request("panes.list", {}),
     text: (pane) => request("panes.text", { pane }),
-    write: (pane, text) => request("panes.write", { pane, text }),
+    write: (pane, text, options) => request("panes.write", { pane, text, options }),
+    grant: (panes, options) => request("panes.grant", { panes, options }),
+    revoke: (grant) => request("panes.revoke", { grant }),
     stats: (pane) => request("panes.stats", { pane }),
     focused: () => request("panes.focused", {}),
   });

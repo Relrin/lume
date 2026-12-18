@@ -104,7 +104,21 @@ impl Plugins {
             Call::PanesList(_) => value_of(&self.pane_list()?),
             Call::PanesText(asked) => self.pane_text(&asked.pane).await.map(Value::String),
             Call::PanesWrite(write) => {
-                self.pane_write(local, &write.pane, &write.text).await?;
+                self.pane_write(
+                    local,
+                    &write.pane,
+                    &write.text,
+                    write.options.grant.as_deref(),
+                )
+                .await?;
+                Ok(Value::Null)
+            }
+            Call::PanesGrant(asked) => self
+                .grant_typing(local, asked)
+                .await
+                .map(|grant| json!(grant)),
+            Call::PanesRevoke(asked) => {
+                self.revoke_typing(local, &asked);
                 Ok(Value::Null)
             }
             Call::SessionsSpawn(asked) => self.spawn_session(local, asked).await,
@@ -284,8 +298,29 @@ impl Plugins {
         }
     }
 
-    /// Types into a pane, once the user approves it where the permission says so.
-    async fn pane_write(&self, local: &str, pane: &str, text: &str) -> Result<(), ApiError> {
+    /// A pane as the user is told of it: by its name and, where it has one, its title.
+    pub(super) fn pane_place(&self, id: PaneId, pane: &str) -> String {
+        let title = self.pane_list().ok().and_then(|panes| {
+            panes
+                .into_iter()
+                .find(|info| info.pane == id.to_string())
+                .and_then(|info| info.title)
+        });
+        match title {
+            Some(title) => format!("pane {pane}, {title}"),
+            None => format!("pane {pane}"),
+        }
+    }
+
+    /// Types into a pane, once the user approves it where the permission says so. A
+    /// grant the user gave for the pane stands in for their approval.
+    async fn pane_write(
+        &self,
+        local: &str,
+        pane: &str,
+        text: &str,
+        grant: Option<&str>,
+    ) -> Result<(), ApiError> {
         if text.len() > TYPED_MAX {
             return Err(api_error(
                 ErrorCode::TooLarge,
@@ -293,16 +328,21 @@ impl Plugins {
             ));
         }
         let (id, key) = self.pane_session(pane)?;
-        let place = self
-            .pane_list()?
-            .into_iter()
-            .find(|info| info.pane == id.to_string())
-            .map(|info| match info.title {
-                Some(title) => format!("pane {pane}, {title}"),
-                None => format!("pane {pane}"),
-            });
-        self.approve_use(local, Kind::PanesWrite, text, place)
-            .await?;
+        match grant {
+            Some(grant) => {
+                if !self.may_type(local, grant, id, &key) {
+                    return Err(api_error(
+                        ErrorCode::Denied,
+                        format!("the grant has ended, or does not cover pane {pane}"),
+                    ));
+                }
+            }
+            None => {
+                let place = Some(self.pane_place(id, pane));
+                self.approve_use(local, Kind::PanesWrite, text, place)
+                    .await?;
+            }
+        }
         let backend = self
             .state
             .router()

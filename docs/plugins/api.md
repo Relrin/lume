@@ -372,10 +372,10 @@ Needs the `panes.read` permission.
 
 Gives `string`.
 
-### `lume.panes.write(pane, text)`
+### `lume.panes.write(pane, text, options?)`
 
 Types into a terminal pane. Where the permission says so, the user is asked
- first, shown the text.
+ first, shown the text, unless `options.grant` names a grant that covers the pane.
 
 Needs the `panes.write` permission.
 
@@ -383,6 +383,38 @@ Needs the `panes.write` permission.
 |---|---|---|
 | `pane` | `string` |  |
 | `text` | `string` | What is typed, as it is: a line ends with `\r` to be run. |
+| `options` | `PaneWriteOptions` | optional.  |
+
+Gives `void`.
+
+### `lume.panes.grant(panes, options?)`
+
+Asks the user, once, to let the plugin type into the panes it names without
+ being asked each time, and gives a grant to pass to `panes.write`, or null if
+ they said no. The grant is the plugin's own. It covers each pane only while the
+ pane shows the session it showed then, and ends when its time is up, when it is
+ revoked, when the plugin is changed, turned off or removed, and with the
+ application. A plugin holds eight at most. To be called when the user asked for
+ what needs it, as by starting a run.
+
+Needs the `panes.write` permission.
+
+| Argument | Type | |
+|---|---|---|
+| `panes` | `string[]` | The panes it covers, sixteen at most. |
+| `options` | `PanesGrantOptions` | optional.  |
+
+Gives `string \| null`.
+
+### `lume.panes.revoke(grant)`
+
+Ends a grant `panes.grant` gave.
+
+Needs the `panes.write` permission.
+
+| Argument | Type | |
+|---|---|---|
+| `grant` | `string` | What `panes.grant` gave. |
 
 Gives `void`.
 
@@ -1240,8 +1272,15 @@ A pane of the windows, with the workspace its tab belongs to.
 
 | Field | Type | |
 |---|---|---|
+| `options` | `PaneWriteOptions` | optional.  |
 | `pane` | `string` |  |
 | `text` | `string` | What is typed, as it is: a line ends with `\r` to be run. |
+
+### `PaneWriteOptions`
+
+| Field | Type | |
+|---|---|---|
+| `grant` | `string` | optional. What `panes.grant` gave: with it the user is not asked about this use. One that has ended, or does not cover the pane, fails the call as `denied`. |
 
 ### `PanelExpand`
 
@@ -1290,6 +1329,26 @@ One row of a list panel. Rows hold rows of their own, which open beneath them.
 | `id` | `string` | The panel, by the name the manifest gives it. |
 | `path` | `string[]` | The row, by the ids of the rows from the top down to it. |
 | `rows` | `PanelRow[]` |  |
+
+### `PanesGrant`
+
+| Field | Type | |
+|---|---|---|
+| `options` | `PanesGrantOptions` | optional.  |
+| `panes` | `string[]` | The panes it covers, sixteen at most. |
+
+### `PanesGrantOptions`
+
+| Field | Type | |
+|---|---|---|
+| `minutes` | `number` | optional. How long it lasts, in minutes: an hour if left out, eight hours at most. |
+| `reason` | `string` | optional. Why the plugin asks, in a sentence the user is shown as the plugin's words. |
+
+### `PanesRevoke`
+
+| Field | Type | |
+|---|---|---|
+| `grant` | `string` | What `panes.grant` gave. |
 
 ### `PermissionsRequest`
 

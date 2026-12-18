@@ -30,6 +30,15 @@ pub const PIPE_READ_MAX: usize = 64 * 1024;
 /// taken yet. A view that writes past it loses the stream.
 pub const PIPE_WRITE_QUEUE_MAX: usize = 4 * 1024 * 1024;
 
+/// How long a plugin may type into the terminals the user named without asking each
+/// time, when it names no time, and the longest it may ask for.
+pub const TYPING_LEAVE_DEFAULT: Duration = Duration::from_secs(60 * 60);
+pub const TYPING_LEAVE_MAX: Duration = Duration::from_secs(8 * 60 * 60);
+
+/// How many panes one such leave covers, and how many of them a plugin holds at once.
+pub const TYPING_LEAVE_PANES_MAX: usize = 16;
+pub const TYPING_LEAVES_MAX: usize = 8;
+
 /// The longest link the core will open. Longer ones are not addresses anyone typed.
 pub const LINK_MAX_BYTES: usize = 2048;
 
